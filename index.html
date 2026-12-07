@@ -53,14 +53,14 @@
 <div id="ios" hidden>
   <img src="apple-touch-icon.png" alt="">
   <b class="nm">markAhan<span>+</span></b>
-  <div>Add markAhan+ to your Home Screen</div>
+  <div>Add markAhan+ to your iPhone Home Screen</div>
   <ol>
-    <li>Tap <b>Share</b> <svg class="sh" viewBox="0 0 24 24" fill="none" stroke="#F5B300" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m8 7 4-4 4 4"/><path d="M6 11H5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1h-1"/></svg> at the bottom of Safari.</li>
-    <li>Scroll down and tap <b>Add to Home Screen</b>.</li>
-    <li>Tap <b>Add</b>. The markAhan+ icon appears on your Home Screen.</li>
-    <li>Open the portal from that icon from now on.</li>
+    <li>Tap <b>Open the portal</b> below. It opens in Safari.</li>
+    <li>On the portal, tap <b>Share</b> <svg class="sh" viewBox="0 0 24 24" fill="none" stroke="#F5B300" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m8 7 4-4 4 4"/><path d="M6 11H5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1h-1"/></svg> then <b>Add to Home Screen</b> and <b>Add</b>.</li>
+    <li>Open markAhan+ from that new icon: it runs full screen, without the Safari bar.</li>
   </ol>
-  <small>Use <b>Safari</b>. Not installing now? <a id="iosgo" class="go" href="#">Open the portal</a></small>
+  <a id="iosgo" class="go" href="#">Open the portal</a>
+  <small>Use <b>Safari</b>. Added this page to your Home Screen before? Delete that icon and add the portal instead.</small>
 </div>
 <div id="inst" role="dialog" aria-label="Install markAhan+"><span>Install markAhan+</span><button class="y" type="button">Install</button><button class="x" type="button" aria-label="Not now">×</button></div>
 <iframe id="app" title="markAhan+ NCSHS Grades Portal" allow="fullscreen; camera; microphone; clipboard-read; clipboard-write; screen-wake-lock; geolocation" allowfullscreen></iframe>
@@ -79,7 +79,8 @@
   /* iPhone / iPad: Safari blocks the DepEd Google sign-in inside a frame, so the app opens the portal as the whole page.
      In Safari (not installed yet) show how to add the icon first, so Add to Home Screen keeps the markAhan+ icon. */
   if (iOS) {
-    if (installed) { location.replace(APP); return; }
+    /* the Home Screen icon must be made from the portal page itself: a jump from this page to
+       script.google.com makes iOS show its ✕ / address bar, which no page can hide */
     document.getElementById('ld').hidden = true;
     document.getElementById('ios').hidden = false;
     document.getElementById('iosgo').href = PORTAL;
