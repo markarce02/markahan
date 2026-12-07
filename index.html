@@ -35,16 +35,6 @@
   #ios li { margin: 8px 0; }
   #ios .sh { display: inline-block; vertical-align: -4px; width: 18px; height: 18px; }
   #ios .go { display: inline-block; margin-top: 6px; background: #F5B300; color: #0B2A66; font-weight: 800; padding: 11px 20px; border-radius: 12px; text-decoration: none; }
-  #inst { position: fixed; left: 12px; bottom: max(12px, env(safe-area-inset-bottom)); z-index: 3; display: none; align-items: center; gap: 8px;
-          background: #0B2A66; color: #fff; border-radius: 999px; padding: 6px 6px 6px 12px; box-shadow: 0 6px 20px rgba(0,0,0,.3); font-size: 13px; font-weight: 700; }
-  #inst button { border: 0; border-radius: 999px; font: inherit; cursor: pointer; }
-  #inst .y { background: #F5B300; color: #0B2A66; padding: 6px 12px; }
-  #inst .x { background: transparent; color: #fff; width: 28px; height: 28px; font-size: 18px; line-height: 1; }
-  #ldInst { border: 0; border-radius: 12px; background: #F5B300; color: #0B2A66; font: 800 15px system-ui, sans-serif; padding: 12px 22px; cursor: pointer; box-shadow: 0 6px 18px rgba(0,0,0,.3); }
-  #ihint { position: fixed; left: 50%; bottom: max(64px, calc(env(safe-area-inset-bottom) + 64px)); transform: translateX(-50%); z-index: 4; width: min(340px, 90vw);
-           background: #fff; color: #0B2A66; border-radius: 14px; padding: 12px 14px; box-shadow: 0 10px 30px rgba(0,0,0,.35); font-size: 13.5px; text-align: left; }
-  #ihint b { color: #0B2A66; }
-  #ihint button { float: right; border: 0; background: #0B2A66; color: #fff; border-radius: 8px; padding: 5px 10px; font: 700 12px system-ui, sans-serif; margin-left: 8px; }
 </style>
 </head>
 <body>
@@ -53,7 +43,6 @@
   <b class="nm">markAhan<span>+</span></b>
   <div class="bar"><i></i></div>
   <small>Opening the NCSHS Grades Portal…<br>Sign in to your DepEd Google account in this browser if it asks.</small>
-  <button id="ldInst" type="button" hidden>⬇ Install the markAhan+ app</button>
   <small id="slow" hidden>Taking long? <a id="open" href="#">Open the portal in the browser</a></small>
 </div>
 <div id="ios" hidden>
@@ -68,8 +57,6 @@
   <a id="iosgo" class="go" href="#">Open the portal</a>
   <small>Use <b>Safari</b>. Added this page to your Home Screen before? Delete that icon and add the portal instead.</small>
 </div>
-<div id="inst" role="dialog" aria-label="Install markAhan+"><span>Install markAhan+</span><button class="y" type="button">Install</button><button class="x" type="button" aria-label="Not now">×</button></div>
-<div id="ihint" hidden><button type="button">OK</button>To install: tap Chrome's <b>⋮</b> menu (top right), then <b>Install app</b> or <b>Add to Home screen</b> → <b>Install</b>.</div>
 <iframe id="app" title="markAhan+ NCSHS Grades Portal" allow="fullscreen; camera; microphone; clipboard-read; clipboard-write; screen-wake-lock; geolocation" allowfullscreen></iframe>
 <script>
 (function () {
@@ -103,21 +90,7 @@
   try { if (screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(function () {}); } catch (e) {}
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () {});
 
-  /* Install button: shown right away while the app loads (until it is installed) */
-  var ev = null, box = document.getElementById('inst'), lb = document.getElementById('ldInst'), hint = document.getElementById('ihint');
-  function dismissed() { try { return sessionStorage.getItem('mkInstX') === '1'; } catch (e) { return false; } }
-  function hideAll() { box.style.display = 'none'; lb.hidden = true; hint.hidden = true; }
-  function doInstall() {
-    if (ev) { var e = ev; ev = null; e.prompt(); e.userChoice.then(function (c) { if (c && c.outcome === 'accepted') hideAll(); }).catch(function () {}); }
-    else hint.hidden = false;   /* Chrome not ready to offer it yet: show where Chrome's own Install is */
-  }
-  if (!installed) { lb.hidden = false; if (!dismissed()) box.style.display = 'flex'; }
-  window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); ev = e; });
-  lb.onclick = doInstall;
-  box.querySelector('.y').onclick = doInstall;
-  box.querySelector('.x').onclick = function () { box.style.display = 'none'; hint.hidden = true; try { sessionStorage.setItem('mkInstX', '1'); } catch (e) {} };
-  hint.querySelector('button').onclick = function () { hint.hidden = true; };
-  window.addEventListener('appinstalled', hideAll);
+  /* Installing: Chrome shows its own "Add to Home screen" banner by itself when it is ready (no button of ours) */
 })();
 </script>
 </body>
