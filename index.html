@@ -45,7 +45,7 @@
   var PORTAL = 'https://script.google.com/a/macros/deped.gov.ph/s/AKfycbwIy-wddoeQ2RDGOzs8pIxtf63ee-jTnVor3mvGuOFNqpHoY5pix8KqELcOeBXBNpmK/exec';
   /* this app is for phones and tablets; a computer goes straight to the normal portal */
   var touch = (window.matchMedia && matchMedia('(pointer:coarse)').matches) || navigator.maxTouchPoints > 0;
-  if (!touch) { location.replace(PORTAL); return; }
+  if (!touch || /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.userAgent))) { location.replace(PORTAL); return; }
   var f = document.getElementById('app'), ld = document.getElementById('ld');
   document.getElementById('open').href = PORTAL;
   f.addEventListener('load', function () { setTimeout(function () { ld.classList.add('off'); }, 400); });
