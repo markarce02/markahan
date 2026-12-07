@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>markAhan+</title>
+<meta name="description" content="markAhan+ · NCSHS Grades Portal (phone app)">
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#0B2A66">
+<link rel="icon" type="image/png" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="markAhan+">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<style>
+  html, body { margin: 0; height: 100%; background: #0B2A66; overflow: hidden; }
+  #app { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 100dvh; border: 0; background: #fff; }
+  #ld { position: fixed; inset: 0; z-index: 2; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+        background: #0B2A66; color: #fff; font: 15px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; text-align: center; padding: 24px;
+        transition: opacity .35s ease; }
+  #ld img { width: 108px; height: 108px; border-radius: 24px; box-shadow: 0 10px 30px rgba(0,0,0,.35); }
+  #ld b { font-size: 22px; letter-spacing: .2px; }
+  #ld b span { color: #F5B300; }
+  #ld .bar { width: 160px; height: 4px; border-radius: 4px; background: rgba(255,255,255,.18); overflow: hidden; }
+  #ld .bar i { display: block; width: 40%; height: 100%; background: #F5B300; border-radius: 4px; animation: mv 1.1s ease-in-out infinite; }
+  @keyframes mv { 0% { transform: translateX(-100%); } 100% { transform: translateX(260%); } }
+  #ld small { opacity: .75; font-size: 12.5px; max-width: 300px; }
+  #ld a { color: #F5B300; }
+  #ld.off { opacity: 0; pointer-events: none; }
+</style>
+</head>
+<body>
+<div id="ld" role="status">
+  <img src="icon-192.png" alt="">
+  <b>markAhan<span>+</span></b>
+  <div class="bar"><i></i></div>
+  <small>Opening the NCSHS Grades Portal…<br>Sign in to your DepEd Google account in this browser if it asks.</small>
+  <small id="slow" hidden>Taking long? <a id="open" href="#">Open the portal in the browser</a></small>
+</div>
+<iframe id="app" title="markAhan+ NCSHS Grades Portal" allow="fullscreen; camera; microphone; clipboard-read; clipboard-write; screen-wake-lock; geolocation" allowfullscreen></iframe>
+<script>
+(function () {
+  'use strict';
+  var PORTAL = 'https://script.google.com/a/macros/deped.gov.ph/s/AKfycbwIy-wddoeQ2RDGOzs8pIxtf63ee-jTnVor3mvGuOFNqpHoY5pix8KqELcOeBXBNpmK/exec';
+  /* this app is for phones and tablets; a computer goes straight to the normal portal */
+  var touch = (window.matchMedia && matchMedia('(pointer:coarse)').matches) || navigator.maxTouchPoints > 0;
+  if (!touch) { location.replace(PORTAL); return; }
+  var f = document.getElementById('app'), ld = document.getElementById('ld');
+  document.getElementById('open').href = PORTAL;
+  f.addEventListener('load', function () { setTimeout(function () { ld.classList.add('off'); }, 400); });
+  setTimeout(function () { document.getElementById('slow').hidden = false; }, 12000);
+  f.src = PORTAL;
+  /* landscape by default when the phone allows it (installed app) */
+  try { if (screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(function () {}); } catch (e) {}
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () {});
+})();
+</script>
+</body>
+</html>
