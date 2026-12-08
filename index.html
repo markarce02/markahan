@@ -29,6 +29,11 @@
   small { opacity: .8; font-size: 12.5px; max-width: 320px; }
   a { color: #F5B300; }
   #ld.off { opacity: 0; pointer-events: none; }
+  #off { position: fixed; inset: 0; z-index: 5; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; background: #0B2A66; text-align: center; padding: 24px; box-sizing: border-box; }
+  #off img { width: 96px; height: 96px; border-radius: 22px; box-shadow: 0 10px 30px rgba(0,0,0,.35); }
+  #off .t { font-size: 20px; font-weight: 800; }
+  #off .go { display: inline-block; background: #F5B300; color: #0B2A66; font-weight: 800; padding: 12px 22px; border-radius: 12px; text-decoration: none; }
+  @media (orientation: landscape) and (max-height: 500px) { #off { gap: 8px; } #off img { width: 64px; height: 64px; } }
   [hidden] { display: none !important; }
   #ios { overflow: auto; justify-content: flex-start; padding-top: max(40px, env(safe-area-inset-top)); }
   #ios ol { text-align: left; max-width: 340px; margin: 4px auto; padding-left: 22px; }
@@ -49,6 +54,13 @@
   <div class="bar"><i></i></div>
   <small>Opening the NCSHS Grades Portal…<br>Sign in to your DepEd Google account in this browser if it asks.</small>
   <small id="slow" hidden>Taking long? <a id="open" href="#">Open the portal in the browser</a></small>
+</div>
+<div id="off" hidden>
+  <img src="icon-192.png" alt="">
+  <div class="t">📶 No internet connection</div>
+  <small>The markAhan+ portal needs internet. Your offline apps (Class Monitoring and Attendance) still work without it.</small>
+  <a class="go" href="offline/">Open the offline apps</a>
+  <small>The portal opens by itself when you are back online.</small>
 </div>
 <div id="ios" hidden>
   <img src="apple-touch-icon.png" alt="">
@@ -75,7 +87,8 @@
   var installed = navigator.standalone === true || (window.matchMedia && (matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches));
 
   /* a computer goes straight to the normal portal */
-  if (!touch) { location.replace(PORTAL); return; }
+  var off = document.getElementById('off');
+  if (!touch) { if (navigator.onLine) location.replace(PORTAL); else { off.hidden = false; addEventListener('online', function () { location.replace(PORTAL); }); } return; }
 
   /* iPhone / iPad: Safari blocks the DepEd Google sign-in inside a frame, so the app opens the portal as the whole page.
      In Safari (not installed yet) show how to add the icon first, so Add to Home Screen keeps the markAhan+ icon. */
@@ -93,7 +106,11 @@
   document.getElementById('open').href = PORTAL;
   f.addEventListener('load', function () { setTimeout(function () { ld.classList.add('off'); }, 400); });
   setTimeout(function () { document.getElementById('slow').hidden = false; }, 12000);
-  f.src = APP;
+  /* no internet: say so (and offer the offline apps) instead of a broken page; reload when back online */
+  function goOnline() { off.hidden = true; ld.classList.remove('off'); f.src = APP + (APP.indexOf('?') < 0 ? '?' : '&') + 't=' + Date.now(); }
+  addEventListener('offline', function () { off.hidden = false; });
+  addEventListener('online', goOnline);
+  if (navigator.onLine) f.src = APP; else off.hidden = false;
   try { if (screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(function () {}); } catch (e) {}
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () {});
 
