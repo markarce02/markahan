@@ -112,9 +112,17 @@
     var m = String(t).slice(0, 8000).match(/<title>\s*markAhan(?:\+|&#0*43;|&#x0*2b;|&plus;)\s*(Class Monitoring|Attendance)[^<]*<\/title>/i);
     return m ? (/^Class/i.test(m[1]) ? 'Class Monitoring' : 'Attendance') : '';
   }
+  /* added to every app this page opens (also older copies): a readable lock-screen note and a
+     "Use a different app code" button that comes back here */
+  var FIX = '<style id="mk-opener-fix">#lock:not([hidden]) ~ .toast{display:none !important}#lock .note{opacity:1 !important;color:#dfe6f5 !important;font-size:13px !important;line-height:1.45 !important}#lock{overflow:auto}</style>' +
+    '<script>(function(){function add(){var l=document.getElementById("lock");if(!l||document.getElementById("lockCode"))return;' +
+    'var box=l.querySelector(".box")||l,b=document.createElement("button");b.id="lockCode";b.type="button";b.textContent="\ud83d\udd11 Use a different app code";' +
+    'b.style.cssText="display:block;margin-top:10px;width:100%;background:transparent;border:1.5px solid rgba(255,255,255,.6);color:#fff;font:700 15px system-ui,sans-serif;padding:12px;border-radius:10px;cursor:pointer";' +
+    'b.onclick=function(){location.href=location.pathname+"?pick=1";};var e=document.getElementById("lockErr");box.insertBefore(b,e?e.nextSibling:null);}' +
+    'if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",add);else add();setTimeout(add,600);})();<\/script>';
   function launch(app) {
     /* the downloaded app replaces this page; its own saved records stay in this phone's storage */
-    document.open(); document.write(app.html); document.close();
+    document.open(); document.write(app.html); document.write(FIX); document.close();
   }
   function when(t) { try { return new Date(t).toLocaleString('en-PH', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }); } catch (e) { return ''; } }
   var $ = function (id) { return document.getElementById(id); };
