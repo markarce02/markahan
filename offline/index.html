@@ -86,7 +86,7 @@
   'use strict';
   var DB = 'markahan-offline', ST = 'apps', KEY = 'current';
   /* the portal's public address for the offline apps (Apps Script deployment with access "Anyone") */
-  var PUBLIC_URL = '';
+  var PUBLIC_URL = 'https://script.google.com/macros/s/AKfycbweahYsIvit0rDlPFZePNv_2jW5xPidybCkIZ19ji_W0nEDHAJtUq-Hm3-DUtiCcjmi/exec';
   function idb() {
     return new Promise(function (ok, no) {
       if (!window.indexedDB) return no(new Error('no storage'));
