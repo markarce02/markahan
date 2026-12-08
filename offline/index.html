@@ -109,7 +109,7 @@
     }); }).catch(function () { localStorage.setItem('mkOfflineApp', JSON.stringify(v)); });
   }
   function kind(t) {
-    var m = String(t).slice(0, 6000).match(/<title>\s*markAhan\+\s*(Class Monitoring|Attendance)[^<]*<\/title>/i);
+    var m = String(t).slice(0, 8000).match(/<title>\s*markAhan(?:\+|&#0*43;|&#x0*2b;|&plus;)\s*(Class Monitoring|Attendance)[^<]*<\/title>/i);
     return m ? (/^Class/i.test(m[1]) ? 'Class Monitoring' : 'Attendance') : '';
   }
   function launch(app) {
@@ -126,13 +126,14 @@
     $('addTip').hidden = !(iOS && !installed);
     $('newTip').hidden = !hadApp;
   }
-  function useHtml(html, name) {
+  function useHtml(html, name, box) {
+    var out = $(box || 'err');
     html = String(html || '').trim();
     var k = kind(html);
-    if (!k) { $('err').textContent = 'That is not a markAhan+ offline app. In the portal, tap Copy the app (or download the app again), then try here.'; return false; }
+    if (!k) { out.textContent = 'That is not a markAhan+ offline app. In the portal, tap Copy the app (or download the app again), then try here.'; return false; }
     var app = { html: html, kind: k, name: name || '', saved: Date.now() };
-    $('err').textContent = 'Opening…';
-    put(app).then(function () { launch(app); }, function () { $('err').textContent = 'This phone could not save the app. Free up some space or turn off private browsing, then try again.'; });
+    out.textContent = 'Opening…';
+    put(app).then(function () { launch(app); }, function () { out.textContent = 'This phone could not save the app. Free up some space or turn off private browsing, then try again.'; });
     return true;
   }
   /* ---- get the app with an app code + PIN: the newest app straight from the portal, locked here with the PIN ---- */
@@ -167,7 +168,7 @@
           var json = JSON.stringify(wrap).replace(/</g, '\\x3c');
           if (o.template.indexOf("'__CM_EMBED__'") < 0) throw new Error('The app from the portal looks damaged. Tell your adviser or the portal admin.');
           $('pIn').value = '';
-          useHtml(o.template.replace("'__CM_EMBED__'", function () { return json; }), 'code');
+          useHtml(o.template.replace("'__CM_EMBED__'", function () { return json; }), 'code', 'cErr');
         });
       })
       .catch(function (e) {
