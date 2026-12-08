@@ -7,8 +7,8 @@
 <meta name="description" content="Opens the markAhan+ Class Monitoring and Attendance apps on any phone, also without internet">
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#0B2A66">
-<link rel="icon" type="image/png" href="../icon-192.png">
-<link rel="apple-touch-icon" href="../apple-touch-icon.png">
+<link rel="icon" type="image/png" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="markAhan+ Offline">
@@ -43,7 +43,7 @@
 </head>
 <body>
 <div class="wrap" id="splash" hidden>
-  <img src="../icon-192.png" alt="">
+  <img src="icon-192.png" alt="">
   <b class="nm">markAhan<span>+</span> <span id="spKind" style="color:#fff"></span></b>
   <div class="bar"><i></i></div>
   <small id="spInfo"></small>
@@ -51,7 +51,7 @@
 </div>
 
 <div class="wrap" id="pick" hidden>
-  <img src="../icon-192.png" alt="">
+  <img src="icon-192.png" alt="">
   <b class="nm">markAhan<span>+</span> Offline</b>
   <div class="card">
     <h2>Open your offline app</h2>
@@ -202,7 +202,10 @@
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () {});
 
   get().then(function (app) {
+    var pick = /[?&]pick=1/.test(location.search);   /* 🔑 in an app: back here to enter another app code */
+    if (pick) { try { history.replaceState(null, '', location.pathname); } catch (e) {} }
     if (!app || !app.html) return showPick(false);
+    if (pick) return showPick(true);
     $('spKind').textContent = app.kind || '';
     $('spInfo').textContent = 'Saved on this phone' + (app.saved ? ' · file from ' + when(app.saved) : '');
     $('splash').hidden = false;

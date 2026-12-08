@@ -1,7 +1,7 @@
 /* markAhan+ Offline: keeps this opener page on the phone so it opens without internet.
    The teacher's app file (with the class lists) is stored only in this phone's browser storage, never here. */
-var CACHE = 'markahan-offline-v1';
-var FILES = ['./', 'index.html', 'manifest.json', '../icon-192.png', '../icon-512.png', '../apple-touch-icon.png'];
+var CACHE = 'markahan-offline-v2';
+var FILES = ['./', 'index.html', 'manifest.json', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
 self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(FILES); }).then(function () { return self.skipWaiting(); }));
 });
