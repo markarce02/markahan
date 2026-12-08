@@ -27,6 +27,11 @@
   .btn { display: block; width: 100%; box-sizing: border-box; text-align: center; background: #F5B300; color: #0B2A66; font: 800 16px system-ui, sans-serif; border: 0; border-radius: 12px; padding: 13px; margin-top: 12px; cursor: pointer; }
   .btn.alt { background: rgba(255,255,255,.14); color: #fff; font-weight: 700; font-size: 14px; padding: 10px 16px; width: auto; display: inline-block; }
   .btn.alt2 { background: #eef2fa; color: #0B2A66; font-size: 15px; }
+  .code { background: #eef2fa; border-radius: 12px; padding: 12px; margin-top: 10px; }
+  .code b { color: #0B2A66; } .code .sm { font-size: 12.5px; color: #5d6678; margin: 2px 0 6px; }
+  .code input { display: block; width: 100%; box-sizing: border-box; margin-top: 8px; font: 700 18px/1.2 system-ui, sans-serif; letter-spacing: 2px; text-align: center; padding: 10px; border: 2px solid #c9d2e3; border-radius: 10px; color: #0B2A66; text-transform: uppercase; }
+  .code input:focus { outline: none; border-color: #F5B300; }
+  .or { text-align: center; font-size: 12.5px; color: #5d6678; margin: 12px 0 0; }
   .er { color: #b42318; font-size: 13px; margin-top: 8px; min-height: 1em; }
   .tip { background: #fff8e1; border: 1px solid #f5d77a; border-radius: 10px; padding: 9px 11px; font-size: 13px; color: #6b4e00; margin-top: 10px; }
   .bar { width: 150px; height: 4px; border-radius: 4px; background: rgba(255,255,255,.18); overflow: hidden; }
@@ -52,12 +57,21 @@
     <h2>Open your offline app</h2>
     <div class="tip" id="addTip" hidden style="margin:0 0 10px"><b>Step 0:</b> Add this page to your Home Screen first, then open it from that icon. Tap <b>Share</b> (or <b>⋯</b>) → <b>Add to Home Screen</b> → <b>Add</b>. The app is kept inside that icon.</div>
     <div>For the <b>Class Monitoring</b> app (subject teachers) or the <b>Attendance</b> app (class secretary).</div>
+    <div class="code">
+      <b>Get the app with a code</b>
+      <div class="sm">Ask your adviser (class secretary) or make your own in the portal (subject teacher): Class Monitoring → 🔑 App code.</div>
+      <input id="cIn" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="9" placeholder="App code" aria-label="App code">
+      <input id="pIn" type="password" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="4-digit PIN" aria-label="PIN">
+      <button class="btn" id="cGo" type="button">Get the app</button>
+      <div class="er" id="cErr"></div>
+    </div>
+    <div class="or">or, with a file from the portal</div>
     <ol>
       <li>In the portal, go to <b>Class Monitoring</b>, tap the app's <b>Download</b> button and set the PIN. On iPhone, then tap <b>Copy the app</b>.</li>
       <li>Come back here and tap <b>Paste the app</b> (tap <b>Paste</b> if your phone asks). Or, if you have the downloaded file, tap <b>Choose the app file</b>.</li>
       <li>The app opens. It stays on this phone and works <b>without internet</b>. Next time, just open this icon.</li>
     </ol>
-    <button class="btn" id="paste" type="button">Paste the app</button>
+    <button class="btn alt2" id="paste" type="button">Paste the app</button>
     <label class="btn alt2" for="file">Choose the app file</label>
     <input id="file" type="file" hidden>
     <div id="pasteBox" hidden><div style="font-size:13px;margin-top:10px">Your phone did not allow pasting with the button. Press and hold in the box below, tap <b>Paste</b>:</div>
@@ -71,6 +85,8 @@
 (function () {
   'use strict';
   var DB = 'markahan-offline', ST = 'apps', KEY = 'current';
+  /* the portal's public address for the offline apps (Apps Script deployment with access "Anyone") */
+  var PUBLIC_URL = '';
   function idb() {
     return new Promise(function (ok, no) {
       if (!window.indexedDB) return no(new Error('no storage'));
@@ -119,6 +135,47 @@
     put(app).then(function () { launch(app); }, function () { $('err').textContent = 'This phone could not save the app. Free up some space or turn off private browsing, then try again.'; });
     return true;
   }
+  /* ---- get the app with an app code + PIN: the newest app straight from the portal, locked here with the PIN ---- */
+  function cmcOf(tpl) {
+    var a = tpl.indexOf('var CMC = (function'), b = a < 0 ? -1 : tpl.indexOf('})();', a);
+    if (a < 0 || b < 0) throw new Error('The app from the portal looks damaged. Tell your adviser or the portal admin.');
+    return new Function(tpl.slice(a, b + 5) + '; return CMC;')();
+  }
+  $('cIn').addEventListener('input', function () {
+    var v = this.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+    this.value = v.length > 4 ? v.slice(0, 4) + '-' + v.slice(4) : v;
+  });
+  $('pIn').addEventListener('input', function () { this.value = this.value.replace(/\D/g, '').slice(0, 4); });
+  $('pIn').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('cGo').click(); });
+  $('cGo').onclick = function () {
+    var code = $('cIn').value.replace(/[^A-Z0-9]/gi, ''), pin = $('pIn').value, go = this;
+    $('cErr').textContent = '';
+    if (code.length !== 8) { $('cErr').textContent = 'Type the 8-character app code.'; $('cIn').focus(); return; }
+    if (!/^\d{4}$/.test(pin)) { $('cErr').textContent = 'Type the 4-digit PIN.'; $('pIn').focus(); return; }
+    if (!PUBLIC_URL) { $('cErr').textContent = 'Getting the app with a code is not open yet. Use Paste the app or Choose the app file for now.'; return; }
+    if (!navigator.onLine) { $('cErr').textContent = 'No internet. Connect once to get the app; after that it works offline.'; return; }
+    go.disabled = true; go.textContent = 'Getting the app…';
+    fetch(PUBLIC_URL + (PUBLIC_URL.indexOf('?') < 0 ? '?' : '&') + 'cm_action=code', { method: 'POST', body: JSON.stringify({ c: code, pin: pin }) })
+      .then(function (r) { return r.json(); })
+      .then(function (o) {
+        if (!o || !o.ok) throw new Error((o && o.error) || 'Could not get the app. Try again.');
+        var C = cmcOf(o.template);
+        return C.lock(pin, o.embed).then(function (box) {
+          var wrap = o.kind === 'att'
+            ? { locked: true, v: 1, app: 'att', section: o.section, secretary: o.secretary, generatedAt: o.generatedAt, box: box }
+            : { locked: true, v: 1, teacher: o.teacher, generatedAt: o.generatedAt, box: box };
+          var json = JSON.stringify(wrap).replace(/</g, '\\x3c');
+          if (o.template.indexOf("'__CM_EMBED__'") < 0) throw new Error('The app from the portal looks damaged. Tell your adviser or the portal admin.');
+          $('pIn').value = '';
+          useHtml(o.template.replace("'__CM_EMBED__'", function () { return json; }), 'code');
+        });
+      })
+      .catch(function (e) {
+        var m = String((e && e.message) || e);
+        $('cErr').textContent = /Failed to fetch|NetworkError|Load failed|JSON/i.test(m) ? 'Could not reach the portal. Check the internet, then try again.' : m;
+      })
+      .then(function () { go.disabled = false; go.textContent = 'Get the app'; });
+  };
   $('paste').onclick = function () {
     $('err').textContent = '';
     if (navigator.clipboard && navigator.clipboard.readText) {
