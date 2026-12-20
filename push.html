@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>markAhan+ notifications</title>
+<link rel="manifest" href="push.webmanifest">
+<meta name="theme-color" content="#0B2A66">
+<link rel="icon" type="image/png" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="markAhan+">
+<style>
+  html,body{margin:0;min-height:100%;background:#0B2A66;color:#fff;font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+  main{max-width:420px;margin:0 auto;padding:max(28px,env(safe-area-inset-top)) 22px 28px;text-align:center}
+  img{width:92px;height:92px;border-radius:22px;box-shadow:0 10px 30px rgba(0,0,0,.35)}
+  h1{font-size:22px;margin:14px 0 4px}h1 span{color:#F5B300}
+  p{opacity:.9;margin:8px 0}
+  .card{background:#fff;color:#1d2433;border-radius:16px;padding:18px;margin-top:18px;text-align:left}
+  .card b{color:#0B2A66}
+  button{font:800 16px system-ui,sans-serif;border:0;border-radius:12px;padding:13px 20px;background:#F5B300;color:#0B2A66;cursor:pointer;width:100%;margin-top:10px}
+  button.ghost{background:#eef1f6;color:#0B2A66;font-weight:700}
+  input{font:700 24px system-ui,sans-serif;letter-spacing:6px;text-align:center;width:100%;box-sizing:border-box;padding:10px;border:2px solid #d5dbe6;border-radius:12px;margin-top:8px}
+  .ok{color:#1f8a4c;font-weight:700}.bad{color:#b42318;font-weight:700}
+  small{display:block;opacity:.8;margin-top:14px}
+  [hidden]{display:none!important}
+  ol{padding-left:20px;margin:6px 0}li{margin:6px 0}
+</style>
+</head>
+<body>
+<main>
+  <img src="icon-192.png" alt="">
+  <h1>markAhan<span>+</span> notifications</h1>
+  <p>Get class reminders and portal updates on this device, even when the portal is closed.</p>
+  <div class="card" id="ios" hidden>
+    <b>On iPhone or iPad, add this page to your Home Screen first:</b>
+    <ol><li>Tap <b>Share</b> in Safari, then <b>Add to Home Screen</b>.</li><li>Open <b>markAhan+</b> from that new icon.</li><li>Type the code from the portal and tap <b>Allow</b>.</li></ol>
+    <span style="font-size:13px;color:#5d6678">Needs iOS 16.4 or newer.</span>
+  </div>
+  <div class="card" id="main">
+    <div id="codeRow" hidden><b>Code from the portal</b><input id="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="••••••"></div>
+    <button id="go">Allow notifications</button>
+    <div id="msg" style="margin-top:12px"></div>
+    <button class="ghost" id="off" hidden>Turn off on this device</button>
+  </div>
+  <small>Change this any time in your browser's or phone's notification settings.</small>
+</main>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging-compat.js"></script>
+<script src="push-config.js"></script>
+<script>
+(function () {
+  'use strict';
+  var C = window.MKH_PUSH, q = new URLSearchParams(location.search);
+  var link = q.get('c') || '', server = q.get('s') || C.server;
+  var msg = document.getElementById('msg'), go = document.getElementById('go'), off = document.getElementById('off');
+  var iOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.userAgent));
+  var standalone = navigator.standalone === true || (window.matchMedia && matchMedia('(display-mode: standalone)').matches);
+  function say(t, cls) { msg.innerHTML = '<span class="' + (cls || '') + '">' + t + '</span>'; }
+  if (!link) document.getElementById('codeRow').hidden = false;
+  if (iOS && !standalone) { document.getElementById('ios').hidden = false; document.getElementById('main').hidden = true; return; }
+  if (!('serviceWorker' in navigator) || !('Notification' in window) || !('PushManager' in window)) { say('This browser cannot show notifications. Use Chrome or Edge on a computer or Android phone.', 'bad'); go.disabled = true; return; }
+  firebase.initializeApp(C.firebase);
+  var messaging = firebase.messaging();
+  function label() {
+    var u = navigator.userAgent, os = /Android/.test(u) ? 'Android' : iOS ? 'iPhone/iPad' : /Windows/.test(u) ? 'Windows PC' : /Mac/.test(u) ? 'Mac' : /CrOS/.test(u) ? 'Chromebook' : /Linux/.test(u) ? 'Linux PC' : 'Device';
+    var b = /Edg\//.test(u) ? 'Edge' : /OPR\//.test(u) ? 'Opera' : /Chrome\//.test(u) ? 'Chrome' : /Firefox\//.test(u) ? 'Firefox' : /Safari\//.test(u) ? 'Safari' : '';
+    return os + (b ? ' · ' + b : '');
+  }
+  function api(params) {
+    var u = server + (server.indexOf('?') < 0 ? '?' : '&') + Object.keys(params).map(function (k) { return k + '=' + encodeURIComponent(params[k]); }).join('&');
+    return fetch(u, { redirect: 'follow' }).then(function (r) { return r.json(); });
+  }
+  function token() {
+    return navigator.serviceWorker.register('sw.js').then(function (reg) {
+      return navigator.serviceWorker.ready.then(function () { return messaging.getToken({ vapidKey: C.vapidKey, serviceWorkerRegistration: reg }); });
+    });
+  }
+  go.onclick = function () {
+    var code = (document.getElementById('code').value || '').replace(/\D/g, '');
+    if (!link && code.length !== 6) { say('Type the 6-digit code shown in the portal.', 'bad'); return; }
+    go.disabled = true; say('Asking for permission…');
+    Notification.requestPermission().then(function (p) {
+      if (p !== 'granted') throw new Error('Notifications were not allowed. Allow them for this site in the browser settings, then try again.');
+      say('Linking this device…');
+      return token();
+    }).then(function (t) {
+      if (!t) throw new Error('This browser did not give a device code. Try again.');
+      try { localStorage.setItem('mkhPushToken', t); } catch (e) {}
+      var p = { push: 'reg', t: t, l: label() }; if (link) p.c = link; else p.k = code;
+      return api(p);
+    }).then(function (r) {
+      if (!r.ok) throw new Error(r.error || 'Could not link this device.');
+      say('✓ Notifications are on for ' + (r.name || 'you') + ' on this device. You can close this page.', 'ok');
+      go.hidden = true; off.hidden = false;
+    }).catch(function (e) { go.disabled = false; say(String(e && e.message || e), 'bad'); });
+  };
+  off.onclick = function () {
+    var t = ''; try { t = localStorage.getItem('mkhPushToken') || ''; } catch (e) {}
+    messaging.deleteToken().catch(function () {}).then(function () { return t ? api({ push: 'unreg', t: t }) : null; }).then(function () {
+      try { localStorage.removeItem('mkhPushToken'); } catch (e) {}
+      say('Notifications are off on this device.'); off.hidden = true; go.hidden = false; go.disabled = false;
+    });
+  };
+  if (Notification.permission === 'granted') { try { if (localStorage.getItem('mkhPushToken')) off.hidden = false; } catch (e) {} }
+})();
+</script>
+</body>
+</html>
