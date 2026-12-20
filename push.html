@@ -87,7 +87,7 @@
     }).then(function (t) {
       if (!t) throw new Error('This browser did not give a device code. Try again.');
       try { localStorage.setItem('mkhPushToken', t); } catch (e) {}
-      var p = { push: 'reg', t: t, l: label() }; if (link) p.c = link; else p.k = code;
+      var p = { push: 'reg', t: t, l: label() }; if (link) p.lk = link; else p.k = code;
       return api(p);
     }).then(function (r) {
       if (!r.ok) throw new Error(r.error || 'Could not link this device.');

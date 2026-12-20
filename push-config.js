@@ -8,5 +8,5 @@ window.MKH_PUSH = {
   },
   vapidKey: 'BDkfSVdim3CQ2Wn4pbh8cuImSiwAgwBLjpXMQD86OdYY9XTSLLs9-vWHOEGatT7VXa0DoKLuF6cAPGZoncxG3rA',
   /* the portal's public address for the offline apps (links devices) */
-  server: 'https://script.google.com/macros/s/AKfycbweahYsIvit0rDIPFZePNv_2jW5xPidybCklZ19ji_W0nEDHAJtUq-Hm3-DUtiCcjmi/exec'
+  server: 'https://script.google.com/macros/s/AKfycbweahYsIvit0rDlPFZePNv_2jW5xPidybCkIZ19ji_W0nEDHAJtUq-Hm3-DUtiCcjmi/exec'
 };
