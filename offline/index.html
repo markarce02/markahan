@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>markAhan+ Offline</title>
-<meta name="description" content="Opens the markAhan+ Class Monitoring and Attendance apps on any phone, also without internet">
+<meta name="description" content="Opens the markAhan+ Class Monitoring, Attendance and Student apps on any phone, also without internet">
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#0B2A66">
 <link rel="icon" type="image/png" href="icon-192.png">
@@ -56,12 +56,12 @@
   <div class="card">
     <h2>Open your offline app</h2>
     <div class="tip" id="addTip" hidden style="margin:0 0 10px"><b>Step 0:</b> Add this page to your Home Screen first, then open it from that icon. Tap <b>Share</b> (or <b>⋯</b>) → <b>Add to Home Screen</b> → <b>Add</b>. The app is kept inside that icon.</div>
-    <div>For the <b>Class Monitoring</b> app (subject teachers) or the <b>Attendance</b> app (class secretary).</div>
+    <div>For the <b>Class Monitoring</b> app (subject teachers), the <b>Attendance</b> app (class secretary) or the <b>🎒 Student</b> app (learners: class schedule, quizzes, holidays).</div>
     <div class="code">
       <b>Get the app with a code</b>
-      <div class="sm">Ask your adviser (class secretary) or make your own in the portal (subject teacher): Class Monitoring → 🔑 App code.</div>
+      <div class="sm">Ask your adviser (class secretary and learners) or make your own in the portal (subject teacher): Class Monitoring → 🔑 App code. <b>Learners: no PIN needed.</b></div>
       <input id="cIn" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="9" placeholder="App code" aria-label="App code">
-      <input id="pIn" type="password" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="4-digit PIN" aria-label="PIN">
+      <input id="pIn" type="password" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="4-digit PIN (not for the Student app)" aria-label="PIN">
       <button class="btn" id="cGo" type="button">Get the app</button>
       <div class="er" id="cErr"></div>
     </div>
@@ -98,8 +98,8 @@
     }); }).catch(function () { localStorage.setItem('mkOfflineApp', JSON.stringify(v)); });
   }
   function kind(t) {
-    var m = String(t).slice(0, 8000).match(/<title>\s*markAhan(?:\+|&#0*43;|&#x0*2b;|&plus;)\s*(Class Monitoring|Attendance)[^<]*<\/title>/i);
-    return m ? (/^Class/i.test(m[1]) ? 'Class Monitoring' : 'Attendance') : '';
+    var m = String(t).slice(0, 8000).match(/<title>\s*markAhan(?:\+|&#0*43;|&#x0*2b;|&plus;)\s*(Class Monitoring|Attendance|Student)[^<]*<\/title>/i);
+    return m ? (/^Class/i.test(m[1]) ? 'Class Monitoring' : /^Student/i.test(m[1]) ? 'Student' : 'Attendance') : '';
   }
   /* added to every app this page opens (also older copies): a readable lock-screen note and a
      "Use a different app code" button that comes back here */
@@ -136,7 +136,8 @@
     'function go(){add();out();}if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",go);else go();setTimeout(go,600);setTimeout(go,1500);})();<\/script>';
   function launch(app) {
     /* the downloaded app replaces this page; its own saved records stay in this phone's storage */
-    document.open(); document.write(app.html); document.write(FIX); document.close();
+    /* the Student app has its own buttons and stays upright (no lock screen, no landscape) */
+    document.open(); document.write(app.html); if (app.kind !== 'Student') document.write(FIX); document.close();
   }
   function when(t) { try { return new Date(t).toLocaleString('en-PH', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }); } catch (e) { return ''; } }
   var $ = function (id) { return document.getElementById(id); };
@@ -177,7 +178,7 @@
     var code = $('cIn').value.replace(/[^A-Z0-9]/gi, ''), pin = $('pIn').value, go = this;
     $('cErr').textContent = '';
     if (code.length !== 8) { $('cErr').textContent = 'Type the 8-character app code.'; $('cIn').focus(); return; }
-    if (!/^\d{4}$/.test(pin)) { $('cErr').textContent = 'Type the 4-digit PIN.'; $('pIn').focus(); return; }
+    if (pin && !/^\d{4}$/.test(pin)) { $('cErr').textContent = 'The PIN has 4 digits. (Learners: leave it empty.)'; $('pIn').focus(); return; }
     if (!PUBLIC_URL) { $('cErr').textContent = 'Getting the app with a code is not open yet.'; return; }
     if (!navigator.onLine) { $('cErr').textContent = 'No internet. Connect once to get the app; after that it works offline.'; return; }
     go.disabled = true; go.textContent = 'Getting the app…';
@@ -185,6 +186,8 @@
       .then(function (r) { return r.json(); })
       .then(function (o) {
         if (!o || !o.ok) throw new Error((o && o.error) || 'Could not get the app. Try again.');
+        if (o.kind === 'stu') { $('pIn').value = ''; useHtml(o.html, 'code', 'cErr'); return; }   /* 🎒 Student app: no PIN, no lock */
+        if (!pin) throw new Error('Type the 4-digit PIN.');
         var C = cmcOf(o.template);
         return C.lock(pin, o.embed).then(function (box) {
           var wrap = o.kind === 'att'

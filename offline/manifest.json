@@ -1,7 +1,7 @@
 {
   "name": "markAhan+ Offline Apps",
   "short_name": "markAhan+ Offline",
-  "description": "Class Monitoring and Attendance apps that work without internet",
+  "description": "Class Monitoring, Attendance and Student apps that work without internet",
   "id": "./",
   "start_url": "./",
   "scope": "./",
