@@ -1,6 +1,6 @@
 /* markAhan+ Student: keeps this page on the phone so it opens without internet, and shows push reminders.
    The learner's schedule app is stored only in this phone's browser storage. */
-var CACHE = 'markahan-student-v2';
+var CACHE = 'markahan-student-v4';
 var FILES = ['./', 'index.html', 'manifest.json', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png', 'favicon.png'];
 self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(FILES); }).then(function () { return self.skipWaiting(); }));

@@ -6,7 +6,7 @@
 <title>markAhan+ Student</title>
 <meta name="description" content="Your class schedule, quizzes, tasks and holidays, with reminders. Works without internet.">
 <link rel="manifest" href="manifest.json">
-<meta name="theme-color" content="#1F6FB5">
+<meta name="theme-color" content="#17306B">
 <link rel="icon" type="image/png" href="favicon.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <meta name="mobile-web-app-capable" content="yes">
@@ -14,7 +14,7 @@
 <meta name="apple-mobile-web-app-title" content="markAhan+ Student">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <style>
-  html, body { margin: 0; min-height: 100%; background: linear-gradient(160deg, #55A9E6 0%, #1F6FB5 45%, #0B2A66 100%) fixed; }
+  html, body { margin: 0; min-height: 100%; background: linear-gradient(160deg, #2B55B0 0%, #17306B 55%, #0B1D4A 100%) fixed; }
   body { font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #fff; }
   [hidden] { display: none !important; }
   .wrap { box-sizing: border-box; min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; text-align: center;
@@ -26,10 +26,10 @@
   .card h2 { margin: 0 0 4px; font-size: 18px; color: #0B2A66; }
   .card p { margin: 0 0 10px; font-size: 13.5px; color: #5d6678; }
   input.code { display: block; width: 100%; box-sizing: border-box; font: 800 24px/1.2 system-ui, sans-serif; letter-spacing: 4px; text-align: center; padding: 12px; border: 2px solid #c9d2e3; border-radius: 12px; color: #0B2A66; text-transform: uppercase; }
-  input.code:focus { outline: none; border-color: #55A9E6; }
+  input.code:focus { outline: none; border-color: #21428F; }
   .btn { display: block; width: 100%; box-sizing: border-box; text-align: center; background: #F5B300; color: #0B2A66; font: 800 16px system-ui, sans-serif; border: 0; border-radius: 12px; padding: 13px; margin-top: 12px; cursor: pointer; }
   .btn[disabled] { opacity: .6; }
-  .btn.alt { background: #e8f3fc; color: #1F6FB5; font-weight: 700; font-size: 15px; }
+  .btn.alt { background: #e8eefb; color: #17306B; font-weight: 700; font-size: 15px; }
   .btn.ghost { background: rgba(255,255,255,.16); color: #fff; font-weight: 700; font-size: 14px; padding: 10px 16px; width: auto; display: inline-block; }
   .er { color: #b42318; font-size: 13.5px; margin-top: 8px; min-height: 1em; }
   .tip { background: #fff8e1; border: 1px solid #f5d77a; border-radius: 12px; padding: 10px 12px; font-size: 13px; color: #6b4e00; margin-bottom: 12px; }
@@ -41,6 +41,12 @@
   small { opacity: .85; font-size: 12.5px; }
   .foot { font-size: 12px; opacity: .8; margin-top: 4px; }
   .foot a { color: #ffe08a; }
+  .inst { display: flex; align-items: center; justify-content: center; gap: 8px; background: #17306B; color: #fff; margin: 0 0 14px; }
+  .inst.lite { background: rgba(255,255,255,.16); border: 1.5px solid rgba(255,255,255,.6); width: auto; padding: 10px 18px; margin: 4px 0 0; }
+  #ios { position: fixed; inset: 0; z-index: 10; background: rgba(5,15,40,.6); display: flex; align-items: flex-end; justify-content: center; padding: 14px; }
+  #ios .card { margin-bottom: max(10px, env(safe-area-inset-bottom)); }
+  #ios ol { margin: 6px 0 0; padding-left: 22px; font-size: 14.5px; } #ios li { margin: 8px 0; }
+  #ios .sh { display: inline-block; border: 1.5px solid #c9d2e3; border-radius: 6px; padding: 0 6px; font-weight: 700; }
 </style>
 </head>
 <body>
@@ -49,6 +55,8 @@
   <b class="nm">markAhan<span>+</span> Student</b>
   <div class="bar"><i></i></div>
   <small id="spInfo"></small>
+  <button class="btn inst lite" id="spInst" type="button" hidden>📲 Install the app</button>
+  <button class="btn inst lite" id="spOpen" type="button" hidden>Open my schedule →</button>
   <button class="btn ghost" id="spOther" type="button">Use a different code</button>
 </div>
 
@@ -57,7 +65,7 @@
   <b class="nm">markAhan<span>+</span> Student</b>
   <div class="tag">Your class schedule on your phone</div>
   <div class="card">
-    <div class="tip" id="addTip" hidden><b>iPhone:</b> add this page to your Home Screen first, then open it from that icon. Tap <b>Share</b> → <b>Add to Home Screen</b> → <b>Add</b>.</div>
+    <button class="btn inst" id="instBtn" type="button" hidden>📲 Install the app on this phone</button>
     <h2>Enter your class code</h2>
     <p>Ask your adviser for your class’s Student app code. No password or PIN needed.</p>
     <input class="code" id="cIn" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="9" placeholder="XXXX-XXXX" aria-label="Class code" inputmode="text">
@@ -69,6 +77,10 @@
   <div class="foot">Naga City Science High School · works without internet after the first time</div>
 </div>
 
+<div id="ios" hidden><div class="card"><h2>📲 Install on iPhone / iPad</h2>
+  <ol><li>Open this page in <b>Safari</b>.</li><li>Tap <span class="sh">Share ⬆︎</span> at the bottom (or top) of the screen.</li>
+  <li>Scroll and tap <b>Add to Home Screen</b>, then <b>Add</b>.</li><li>Open <b>markAhan+ Student</b> from your Home Screen and type your code.</li></ol>
+  <button class="btn" id="iosOk" type="button">OK</button></div></div>
 <script>
 (function () {
   'use strict';
@@ -103,9 +115,20 @@
   var iOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.userAgent));
   var installed = navigator.standalone === true || (window.matchMedia && matchMedia('(display-mode: standalone)').matches);
 
+  /* 📲 Install: the browser's own prompt (Android, Chrome / Edge on a computer); steps on iPhone */
+  var PROMPT = null;
+  function canInstall() { return !installed && (!!PROMPT || iOS); }
+  function instUI() { var on = canInstall(); $('instBtn').hidden = !on; $('spInst').hidden = !on || $('splash').hidden; }
+  function install() {
+    if (PROMPT) { var p = PROMPT; PROMPT = null; p.prompt(); (p.userChoice || Promise.resolve()).then(function () { instUI(); }); return; }
+    if (iOS) $('ios').hidden = false;
+  }
+  window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); PROMPT = e; instUI(); if (!$('splash').hidden && WAIT) WAIT(); });
+  window.addEventListener('appinstalled', function () { installed = true; PROMPT = null; instUI(); });
+  $('instBtn').onclick = install; $('spInst').onclick = install; $('iosOk').onclick = function () { $('ios').hidden = true; };
+  var WAIT = null;
   function showPick(app) {
-    $('splash').hidden = true; $('pick').hidden = false;
-    $('addTip').hidden = !(iOS && !installed);
+    $('splash').hidden = true; $('pick').hidden = false; instUI();
     $('openSaved').hidden = !app;
     if (app) $('openSaved').onclick = function () { launch(app); };
     setTimeout(function () { try { $('cIn').focus(); } catch (e) {} }, 50);
@@ -144,7 +167,11 @@
     if (pick) return showPick(app);
     $('spInfo').textContent = (app.name ? app.name + ' · ' : '') + 'saved on this phone' + (app.saved ? ' · ' + when(app.saved) : '');
     $('splash').hidden = false;
-    var t = setTimeout(function () { launch(app); }, 900);
+    var t = setTimeout(function () { launch(app); }, iOS && !installed ? 2600 : 1200);
+    /* not installed yet: stay on this screen so the learner can install, or open the schedule */
+    WAIT = function () { clearTimeout(t); WAIT = null; $('spOpen').hidden = false; instUI(); };
+    if (iOS && !installed) WAIT();
+    $('spOpen').onclick = function () { launch(app); };
     $('spOther').onclick = function () { clearTimeout(t); showPick(app); };
   });
 })();
