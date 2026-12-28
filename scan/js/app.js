@@ -1,5 +1,7 @@
 import { MARKERS, TYPES, isWritten, flatten, totalPoints, labels, structureCode, layoutFields, buildPages, toSVG, toPDF } from './layout.js';
-import { locate, locateMarks, locateQR, readSheet, scaleCanvas, sharpness, dotsPerMm, unbend, flatten as straighten } from './imaging.js';
+import { locate, scaleCanvas, toPicture } from './imaging.js';
+import { takeFrom } from './scan-core.js';
+import { openScanner, look, take } from './scanner.js';
 import { S, openStore, put, drop, getPhoto, putScan, dropScan, moveScan, getKV, setKV, newId, students, studentName, scansOf, scanId, markItem, result, toCheck } from './store.js';
 import { readerReady, downloadReader, readImage, READER_MB } from './reader.js';
 import { CONFIG } from './config.js';
@@ -157,16 +159,16 @@ function render(keep) {
 /* ---------- Scanning ---------- */
 const PROBLEM = { noqr: 'No answer sheet found', code: 'The QR code is too blurry or too small. Take the picture closer', otherqr: 'This is not a markAhan Scan sheet', corners: 'Some black squares are hidden or cut off', geometry: 'The paper is too tilted', quiz: 'This sheet belongs to a quiz that is not on this device', old: 'This sheet was printed before the quiz layout changed' };
 function scaleTo(src, most) { const k = Math.min(1, most / Math.max(src.width, src.height)), c = document.createElement('canvas'); c.width = Math.round(src.width * k); c.height = Math.round(src.height * k); const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(src, 0, 0, c.width, c.height); return c; }
-async function storeSheet(img, classId, replace, spotted) {
-  let f = spotted || locate(img); if (!f.map) return { error: PROBLEM[f.error] };
+async function storeSheet(img, classId, replace, live) { // live: the camera picture the scanner is holding
+  const f = live ? { ...live, map: true } : locate(img); if (!f.map) return { error: PROBLEM[f.error] };
   const q = S.quizzes.get(f.meta.quizId); if (!q) return { error: PROBLEM.quiz };
   if (f.meta.code !== structureCode(q)) return { error: PROBLEM.old };
   const page = layoutFields(q).pages[f.meta.page - 1]; if (!page) return { error: PROBLEM.old };
-  f = unbend(img, f, page, !f.meta.no);
-  const cid = f.meta.classId !== '0' && S.classes.has(f.meta.classId) ? f.meta.classId : classId, got = readSheet(img, f, page, !f.meta.no);
+  const cid = f.meta.classId !== '0' && S.classes.has(f.meta.classId) ? f.meta.classId : classId, got = live ? await take(page, !f.meta.no) : takeFrom(img, f, page, !f.meta.no);
+  got.no ||= f.meta.no; for (const x of Object.values(got.answers)) for (const o of [x, ...(x.lines || [])]) if (o.image?.g) o.image = toPicture(o.image);
   const id = scanId(q.id, cid, got.no, f.meta.page), name = studentName(cid, got.no);
   if (S.scans.has(id) && !replace) return { dup: true, name, quiz: q };
-  const big = straighten(img, f), c = scaleTo(big, 700);
+  const big = document.createElement('canvas'); big.width = got.flat.width; big.height = got.flat.height; big.getContext('2d').putImageData(got.flat, 0, 0); const c = scaleTo(big, 700);
   const old = S.scans.get(id)?.drive?.id, scan = { id, quizId: q.id, classId: cid, no: got.no, page: f.meta.page, at: Date.now(), answers: got.answers, thumb: c.toDataURL('image/jpeg', 0.6), photo: true, flat: true, ...(old ? { drive: { id: old, at: 0 } } : {}) };
   const blob = await new Promise((r) => big.toBlob(r, 'image/jpeg', 0.75));
   try { await putScan(scan, { blob, w: big.width, h: big.height }); } catch (e) { toast(e.message, true); throw e; }
@@ -202,12 +204,12 @@ function logScan(o, label) {
   li.textContent = o.error ? `${label || 'Photo'}: ${o.error}` : o.dup ? `${o.name}: already scanned` : `${o.name}: ${o.text}`; l.prepend(li);
 }
 let cam = null;
-function stopCamera() { if (!cam) return; cam.on = false; cam.stream.getTracks().forEach((t) => t.stop()); cam = null; document.body.classList.remove('scanning'); $('.cam')?.classList.remove('live'); if (history.state?.cam) history.back(); const b = $('#camBtn'); if (b) { b.textContent = 'Start camera'; $('#video').hidden = true; $('#overlay').getContext('2d').clearRect(0, 0, 9999, 9999); closePreview(); } }
+function stopCamera() { if (!cam) return; cam.on = false; cam.stream.getTracks().forEach((t) => t.stop()); cam = null; document.body.classList.remove('scanning'); $('.cam')?.classList.remove('live'); if (history.state?.cam) history.back(); const b = $('#camBtn'); if (b) { b.textContent = 'Start camera'; $('#video').hidden = true; $('#overlay').getContext('2d').clearRect(0, 0, 9999, 9999); closePreview(); } runQueue(); }
 function beep(ok) { try { const a = (beep.a ||= new AudioContext()), o = a.createOscillator(), g = a.createGain(); o.frequency.value = ok ? 880 : 330; g.gain.setValueAtTime(0.12, a.currentTime); g.gain.exponentialRampToValueAtTime(0.001, a.currentTime + 0.18); o.connect(g).connect(a.destination); o.start(); o.stop(a.currentTime + 0.2); } catch { /* silent */ } navigator.vibrate?.(ok ? 60 : [60, 60, 60]); }
 async function startCamera() {
   if (cam) return stopCamera();
   if (!navigator.mediaDevices?.getUserMedia) return toast('The camera needs a secure (https) address. You can still choose photos.', true);
-  let stream; try { stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 2560 }, height: { ideal: 1440 } } }); }
+  let stream; try { stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 2560 }, height: { ideal: 1440 }, frameRate: { ideal: 30 } } }); }
   catch (e) { return toast(e.name === 'NotAllowedError' ? 'Camera access is blocked. Allow it in the browser settings for this page.' : 'No camera could be opened. You can still choose photos.', true); }
   const v = $('#video'); if (!v) { stream.getTracks().forEach((t) => t.stop()); return; }
   const me = (cam = { on: true, stream, locked: null }); closePreview(); v.srcObject = stream; v.hidden = false; await v.play(); $('#camBtn').textContent = 'Stop camera'; $('.cam').classList.add('live'); document.body.classList.add('scanning'); history.pushState({ cam: 1 }, ''); // the phone's Back button closes the camera
@@ -220,32 +222,35 @@ async function startCamera() {
     if (modes.includes('continuous')) setTimeout(() => { if (me.on && Date.now() - focused > 1400) set({ focusMode: 'continuous' }); }, 1500);
   };
   me.torch = (on) => set({ torch: on }); $('#torch').hidden = !can.torch;
-  const refocus = (f, big) => { if (Date.now() - focused < 2500) return; const p = Object.values(f.points || {}), mid = (i, size) => (p.length ? p.reduce((t, q) => t + q[i], 0) / p.length / size : 0.5); me.focus(mid(0, big.width), mid(1, big.height)); };
+  const refocus = (f) => { if (Date.now() - focused < 2500) return; const p = Object.values(f.points || {}), mid = (i, size) => (p.length ? p.reduce((t, q) => t + q[i], 0) / p.length / size : 0.5); me.focus(mid(0, f.w), mid(1, f.h)); };
   $('.cam .view').onclick = (e) => { if (!me.on || e.target.closest('#shot')) return; const b = v.getBoundingClientRect(), k = Math.min(b.width / v.videoWidth, b.height / v.videoHeight), at = (p, size, n) => Math.min(1, Math.max(0, (p - (size - n * k) / 2) / (n * k))); me.focus(at(e.clientX - b.left, b.width, v.videoWidth), at(e.clientY - b.top, b.height, v.videoHeight)); };
-  const msg = $('#camMsg'), ov = $('#overlay'); let last = null, since = 0, empty = 0, tick = 0, soft = 0;
+  const msg = $('#camMsg'), ov = $('#overlay'); let since = 0, empty = 0, tick = 0, soft = 0;
   const say = (t, c = '') => { if (msg.textContent !== t) msg.textContent = t; msg.className = c; };
+  // If the phone cannot show this size smoothly, use a smaller picture.
+  if (v.requestVideoFrameCallback) { let n = 0; const count = () => { n++; if (me.on) v.requestVideoFrameCallback(count); }; v.requestVideoFrameCallback(count); setTimeout(() => { const from = n; setTimeout(() => { if (me.on && !document.hidden && (n - from) / 2 < 14 && Math.max(v.videoWidth, v.videoHeight) > 1920) track.applyConstraints({ width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } }).catch(() => {}); }, 2000); }, 1500); }
+  drawGuide(ov, { w: v.videoWidth, h: v.videoHeight }); await openScanner(); let slip = 0;
   while (me.on && $('#video') === v) {
-    await new Promise((r) => setTimeout(r, 60)); if (!me.on || !v.videoWidth || $('#shot')?.dataset.keep) continue;
-    const big = scaleCanvas(v, v.videoWidth, v.videoHeight, 2560), short = Math.min(big.width, big.height); let f = locateMarks(big);
-    if (!f?.map && tick++ % 3 === 0) { const g = locateQR(big, [[1280], [850], [2560]][Math.floor(tick / 3) % 3]); if (g.error !== 'noqr' || !f) f = g; }
-    f ||= { error: 'noqr' }; drawGuide(ov, big, f);
-    if (!f.map) {
-      last = null; if (++empty > 5) me.locked = null; if (me.locked) continue;
-      if (f.error === 'code') say(f.wide < 0.62 ? 'Move closer until the squares reach the corner windows' : 'Waiting on auto-focus'); if (f.error === 'code') { if (++soft > 2) refocus(f, big); } else if (f.error !== 'noqr') say(PROBLEM[f.error] || 'Hold still'); else if (empty > 3) { say('Put the black squares in the four corner windows'); if (empty > 12) refocus(f, big); } continue;
+    await new Promise((r) => setTimeout(r, 40)); if (!me.on || !v.videoWidth || $('#shot')?.dataset.keep) continue;
+    let f; try { f = await look(v, { locked: !!me.locked }); slip = 0; } catch (e) { if (++slip > 8) { stopCamera(); toast('The scanner stopped. Start the camera again.', true); return; } continue; }
+    if (!me.on || $('#video') !== v) return; drawGuide(ov, f); const short = Math.min(f.w, f.h);
+    if (f.same) { empty = 0; continue; }
+    if (f.moving) { empty = 0; since = Date.now(); if (!me.locked) say(f.wide < 0.5 ? 'Move closer until the squares reach the corner windows' : 'Hold still'); continue; }
+    if (!f.meta) {
+      if (++empty > 8) me.locked = null; if (me.locked) continue;
+      if (f.error === 'code') { say(f.wide < 0.62 ? 'Move closer until the squares reach the corner windows' : 'Waiting on auto-focus'); if (++soft > 4) refocus(f); } else if (f.error !== 'noqr') say(PROBLEM[f.error] || 'Hold still'); else if (empty > 5) { say('Put the black squares in the four corner windows'); if (empty > 25) refocus(f); } continue;
     }
-    empty = 0; const key = Object.values(f.meta).join() + ':' + (f.meta.no || readSheet(big, f, [], true).no); if (key === me.locked) continue;
-    const move = last?.key === key ? Math.max(...Object.keys(f.points).map((k) => (last.points[k] ? Math.hypot(f.points[k][0] - last.points[k][0], f.points[k][1] - last.points[k][1]) : 99))) : 99;
-    last = { key, points: f.points }; if (move > short * 0.012) { since = Date.now(); say('Hold still'); continue; }
-    const quiz = S.quizzes.get(f.meta.quizId), dots = dotsPerMm(f), sharp = sharpness(big, f);
-    if (quiz && dots < 3.6 && dots * 210 < short * 0.62 && flatten(quiz).some((i) => isWritten(i.type))) { say('Move closer so the handwriting can be read'); continue; }
-    if (sharp < (Date.now() - since > 1500 ? 0.24 : 0.36)) { say('Waiting on auto-focus'); if (++soft > 2) refocus(f, big); continue; } // a slightly soft picture is accepted after a moment
-    let o; try { o = await storeSheet(big, $('#scanClass').value, $('#replace').checked, f); } catch { stopCamera(); return; }
-    me.locked = key; last = null; soft = 0; beep(!o.error && !o.dup && !o.unknown); logScan(o, 'Sheet'); say(o.error || (o.dup ? `${o.name}: already scanned` : `${o.name}: ${o.text}. Next paper.`), o.error ? 'bad' : 'good'); preview(o);
+    empty = 0; const key = Object.values(f.meta).join() + ':' + f.no; if (key === me.locked) continue;
+    const quiz = S.quizzes.get(f.meta.quizId);
+    if (quiz && f.dots < 3.6 && f.dots * 210 < short * 0.62 && flatten(quiz).some((i) => isWritten(i.type))) { say('Move closer so the handwriting can be read'); continue; }
+    if (f.sharp < (Date.now() - since > 1500 ? 0.24 : 0.36)) { say('Waiting on auto-focus'); if (++soft > 4) refocus(f); continue; } // a slightly soft picture is accepted after a moment
+    let o; try { o = await storeSheet(null, $('#scanClass').value, $('#replace').checked, f); } catch { stopCamera(); return; }
+    if (!me.on || $('#video') !== v) return;
+    me.locked = key; soft = 0; beep(!o.error && !o.dup && !o.unknown); logScan(o, 'Sheet'); say(o.error || (o.dup ? `${o.name}: already scanned` : `${o.name}: ${o.text}. Next paper.`), o.error ? 'bad' : 'good'); preview(o);
   }
 }
 // Four corner windows to line the black squares up with. They are only a guide: tilted papers are still read.
-function drawGuide(ov, big, f) {
-  const k = 960 / Math.max(big.width, big.height), w = (ov.width = Math.round(big.width * k)), h = (ov.height = Math.round(big.height * k)), x = ov.getContext('2d');
+function drawGuide(ov, f) {
+  const k = 960 / Math.max(f.w, f.h), w = Math.round(f.w * k), h = Math.round(f.h * k), x = ov.getContext('2d'); if (ov.width !== w || ov.height !== h) { ov.width = w; ov.height = h; } else x.clearRect(0, 0, w, h);
   const pw = Math.min(w * 0.88, h * 0.88 * 210 / 297), mm = pw / 210, l = (w - pw) / 2, t = (h - pw * 297 / 210) / 2, s = 46 * mm; // where the page would sit if held straight
   x.fillStyle = 'rgba(0,0,0,.45)'; x.fillRect(0, 0, w, h);
   for (const n of ['tl', 'tr', 'bl', 'br']) {
@@ -268,9 +273,9 @@ async function importPhotos(files) {
 /* ---------- Reading handwriting in the background ---------- */
 let busy = false, redrawAt = 0;
 async function runQueue() {
-  if (busy || !hasReader || readerError) return; busy = true;
+  if (busy || cam || !hasReader || readerError) return; busy = true; // waits while the camera is on, so scanning stays smooth
   try {
-    for (let job; (job = nextJob());) {
+    for (let job; !cam && (job = nextJob());) {
       const [scan, line] = job, r = await readImage(line.image); line.text = r.text; line.conf = r.conf;
       if (S.scans.get(scan.id) === scan) await put('scans', scan);
       if (route[0] === 'quiz' && ['check', 'scores'].includes(route[2]) && Date.now() - redrawAt > 1500 && !document.activeElement?.matches('select,input')) { redrawAt = Date.now(); render(true); }

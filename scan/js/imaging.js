@@ -83,7 +83,7 @@ function findQR(img, sizes) {
   const big = Math.max(img.width, img.height), used = new Set();
   for (const s of sizes) {
     const k = Math.max(1, big / s), id = k.toFixed(2); if (used.has(id)) continue; used.add(id);
-    const im = k === 1 ? img : shrink(img, k), qr = window.jsQR(im.data, im.width, im.height, { inversionAttempts: 'dontInvert' });
+    const im = k === 1 ? img : shrink(img, k), qr = globalThis.jsQR(im.data, im.width, im.height, { inversionAttempts: 'dontInvert' });
     if (!qr) continue;
     const L = {}; for (const n of ['topLeftCorner', 'topRightCorner', 'bottomLeftCorner', 'bottomRightCorner']) L[n] = { x: qr.location[n].x * k, y: qr.location[n].y * k };
     return { data: qr.data, location: L };
@@ -130,19 +130,25 @@ function readCode(map, at) { // samples the code square by square, since the pag
       let dark = 0, light = 0, nd = 0, nl = 0; for (const [R, C] of [[0, 0], [0, n - 7], [n - 7, 0]]) for (let r = 0; r < 7; r++) for (let c = 0; c < 7; c++) if (FINDER(r, c)) { dark += u[R + r][C + c]; nd++; } else { light += u[R + r][C + c]; nl++; }
       const cut = (dark / nd + light / nl) / 2, w = (n + 8) * 4, d = new Uint8ClampedArray(w * w * 4).fill(255);
       for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (u[r][c] < cut) for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) { const q = (((r + 4) * 4 + y) * w + (c + 4) * 4 + x) * 4; d[q] = d[q + 1] = d[q + 2] = 0; }
-      const qr = window.jsQR(d, w, w, { inversionAttempts: 'dontInvert' }), meta = qr && decodeQR(qr.data); if (meta) return meta;
+      const qr = globalThis.jsQR(d, w, w, { inversionAttempts: 'dontInvert' }), meta = qr && decodeQR(qr.data); if (meta) return meta;
     }
   }
   return null;
 }
-export function locateMarks(img) {
-  const k = Math.max(1, Math.max(img.width, img.height) / 1280), sm = k === 1 ? img : shrink(img, k), short = Math.min(sm.width, sm.height), at = sampler(toGray(img)); let seen = null;
-  for (const p of pagesFrom(darkBlobs(toGray(sm), short * 0.12), short)) {
+// Pages seen in a small copy of the picture, best first.
+export function findPages(sm) { const short = Math.min(sm.width, sm.height); return pagesFrom(darkBlobs(toGray(sm), short * 0.12), short); }
+// Reads which quiz a page belongs to from the full picture, k times larger than the small copy.
+export function readPages(img, pages, k) {
+  const at = sampler(toGray(img)), short = Math.min(img.width, img.height) / k; let seen = null;
+  for (const p of pages) {
     const big = Object.fromEntries(Object.entries(p.found).map(([n, o]) => [n, { x: o.x * k, y: o.y * k, n: o.n }])), turned = { tl: big.br, tr: big.bl, bl: big.tr, br: big.tl, ml: big.mr, mr: big.ml };
     for (const found of [big, turned]) { const map = pageMap(found); if (!map) continue; const meta = readCode(map, at); if (meta) return result(meta, map, found); }
     seen ||= { error: 'code', wide: p.size / short, points: Object.fromEntries(Object.entries(big).map(([n, o]) => [n, [o.x, o.y]])) };
   }
   return seen;
+}
+export function locateMarks(img) {
+  const k = Math.max(1, Math.max(img.width, img.height) / 1280), pages = findPages(k === 1 ? img : shrink(img, k)); return pages.length ? readPages(img, pages, k) : null;
 }
 export function locate(img, sizes = [1500, 1000, 760, 2600, 1250]) {
   const quick = locateMarks(img); if (quick?.map) return quick;
@@ -228,13 +234,17 @@ export function readBox(l, map, at) {
   const blank = ink / (PPM * PPM) < 0.9 || x1 <= x0 || y1 <= y0;
   const pad = 12;
   if (blank) { x0 = 0; x1 = w - 1; y0 = 0; y1 = h - 1; } else { x0 = Math.max(0, x0 - pad); x1 = Math.min(w - 1, x1 + pad); y0 = Math.max(0, y0 - pad); y1 = Math.min(h - 1, y1 + pad); }
-  const c = document.createElement('canvas'); c.width = x1 - x0 + 1; c.height = y1 - y0 + 1;
-  const cx = c.getContext('2d'), im = cx.createImageData(c.width, c.height);
-  for (let y = 0, p = 0; y < c.height; y++) for (let x = 0; x < c.width; x++, p += 4) { im.data[p] = im.data[p + 1] = im.data[p + 2] = g[(y + y0) * w + x + x0]; im.data[p + 3] = 255; }
-  cx.putImageData(im, 0, 0);
-  return { blank, image: blank ? '' : c.toDataURL('image/jpeg', 0.88) };
+  if (blank) return { blank, image: '' };
+  const cw = x1 - x0 + 1, ch = y1 - y0 + 1, cut = { w: cw, h: ch, g: new Uint8Array(cw * ch) };
+  for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) cut.g[y * cw + x] = g[(y + y0) * w + x + x0];
+  return { blank, image: typeof document === 'undefined' ? cut : toPicture(cut) }; // the page turns it into a picture if a worker read it
 }
 
+export function toPicture({ g, w, h }) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d'), im = x.createImageData(w, h);
+  for (let i = 0, p = 0; i < g.length; i++, p += 4) { im.data[p] = im.data[p + 1] = im.data[p + 2] = g[i]; im.data[p + 3] = 255; }
+  x.putImageData(im, 0, 0); return c.toDataURL('image/jpeg', 0.88);
+}
 export function readSheet(img, found, fields, hasId) {
   const gray = toGray(img), at = sampler(gray), { map } = found, answers = {};
   for (const f of fields) {
@@ -272,9 +282,10 @@ export function sharpness(img, found) {
 export const dotsPerMm = (found) => { const [a, b] = [found.points.tl, found.points.tr]; return Math.hypot(a[0] - b[0], a[1] - b[1]) / (MARKERS.tr[0] - MARKERS.tl[0]); };
 
 // The scanned page, straightened and evenly lit, as if it had been put through a scanner.
-export function flatten(img, found, w = 1240) {
-  const h = Math.round(w * PAGE.h / PAGE.w), mm = PAGE.w / w, { data, width, height } = img, c = document.createElement('canvas'); c.width = w; c.height = h;
-  const x = c.getContext('2d'), out = x.createImageData(w, h), o = out.data, S = 8;
+export function flatten(img, found, w) { const o = flattenPixels(img, found, w), c = document.createElement('canvas'); c.width = o.width; c.height = o.height; c.getContext('2d').putImageData(o, 0, 0); return c; }
+export function flattenPixels(img, found, w = 1240) {
+  const h = Math.round(w * PAGE.h / PAGE.w), mm = PAGE.w / w, { data, width, height } = img;
+  const out = new ImageData(w, h), o = out.data, S = 8;
   for (let by = 0; by < h; by += S) for (let bx = 0; bx < w; bx += S) {
     const A = found.map(bx * mm, by * mm), B = found.map((bx + S) * mm, by * mm), C = found.map(bx * mm, (by + S) * mm), D = found.map((bx + S) * mm, (by + S) * mm);
     for (let y = by; y < Math.min(h, by + S); y++) for (let X = bx; X < Math.min(w, bx + S); X++) {
@@ -293,5 +304,5 @@ export function flatten(img, found, w = 1240) {
       for (let n = 0; n < 3; n++) o[q + n] = o[q + n] * 246 / ((white[j * nx + i][n] * (1 - fx) + white[j * nx + i1][n] * fx) * (1 - fy) + (white[j1 * nx + i][n] * (1 - fx) + white[j1 * nx + i1][n] * fx) * fy);
     }
   }
-  x.putImageData(out, 0, 0); return c;
+  return out;
 }

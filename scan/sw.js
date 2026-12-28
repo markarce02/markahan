@@ -1,6 +1,6 @@
 // Offline support. Change VERSION whenever any app file changes.
-const VERSION = 'markahan-scan-app-v5', READER = 'markahan-scan-reader-v1';
-const SHELL = ['./', 'index.html', 'style.css', 'manifest.webmanifest', 'js/app.js', 'js/store.js', 'js/config.js', 'js/drive.js', 'js/papers.js', 'js/record.js', 'js/layout.js', 'js/imaging.js', 'js/match.js', 'js/reader.js', 'js/reader-worker.js', 'vendor/jsQR.js', 'vendor/qrcode.mjs', 'vendor/ort.wasm.bundle.min.mjs', 'icons/icon-192.png', 'icons/icon-512.png'];
+const VERSION = 'markahan-scan-app-v6', READER = 'markahan-scan-reader-v1';
+const SHELL = ['./', 'index.html', 'style.css', 'manifest.webmanifest', 'js/app.js', 'js/store.js', 'js/config.js', 'js/drive.js', 'js/papers.js', 'js/record.js', 'js/layout.js', 'js/imaging.js', 'js/scanner.js', 'js/scan-core.js', 'js/scan-worker.js', 'js/match.js', 'js/reader.js', 'js/reader-worker.js', 'vendor/jsQR.js', 'vendor/qrcode.mjs', 'vendor/ort.wasm.bundle.min.mjs', 'icons/icon-192.png', 'icons/icon-512.png'];
 self.addEventListener('install', (e) => e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting())));
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k.startsWith('markahan-scan-app-') && k !== VERSION).map((k) => caches.delete(k)))).then(() => self.clients.claim())));
 // These two headers let the handwriting reader use more than one processor core.
