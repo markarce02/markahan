@@ -1,6 +1,6 @@
-import { TYPES, isWritten, flatten, totalPoints, labels, structureCode, layoutFields, buildPages, toSVG, toPDF } from './layout.js';
-import { locate, readSheet, scaleCanvas, sharpness } from './imaging.js';
-import { S, openStore, put, drop, getPhoto, putScan, dropScan, moveScan, getKV, setKV, newId, students, studentName, scansOf, scanId, result, toCheck } from './store.js';
+import { MARKERS, TYPES, isWritten, flatten, totalPoints, labels, structureCode, layoutFields, buildPages, toSVG, toPDF } from './layout.js';
+import { locate, locateMarks, locateQR, readSheet, scaleCanvas, sharpness, dotsPerMm, unbend, flatten as straighten } from './imaging.js';
+import { S, openStore, put, drop, getPhoto, putScan, dropScan, moveScan, getKV, setKV, newId, students, studentName, scansOf, scanId, markItem, result, toCheck } from './store.js';
 import { readerReady, downloadReader, readImage, READER_MB } from './reader.js';
 import { CONFIG } from './config.js';
 import { driveSet, driveOn, driveOff, signIn, finishSignIn, savePaper } from './drive.js';
@@ -73,7 +73,7 @@ function scanTab(q) {
   if (!flatten(q).length) { view.innerHTML = quizTabs(q, 'scan') + '<p class="empty pad">Add items on the Answers tab first.</p>'; return; }
   const cid = getKV('scanClass:' + q.id, S.classes.keys().next().value || '0');
   view.innerHTML = quizTabs(q, 'scan') + `<section class="pad"><label class="field">Class for sheets without a printed name${classSelect(cid, 'No class', 'id="scanClass" data-in="scanClass"')}</label>
-    <div class="cam"><video id="video" playsinline muted hidden></video><canvas id="overlay"></canvas><p id="camMsg">Hold the phone above the paper so all the black squares show. It takes the picture by itself.</p></div>
+    <div class="cam"><div class="cambar"><button data-act="camera" aria-label="Close camera">✕</button><b>Scanning: ${esc(q.title || 'Untitled quiz')}</b><button data-act="torch" id="torch" aria-pressed="false" hidden>Light</button></div><div class="view"><video id="video" playsinline muted hidden></video><canvas id="overlay"></canvas><div id="shot"></div></div><p id="camMsg" role="status">Start the camera, then put the black squares in the four corner windows. It takes the picture by itself.</p></div>
     <div class="row wrap"><button data-act="camera" id="camBtn">Start camera</button><label class="btn quiet">Choose photos<input type="file" id="photos" accept="image/*" multiple hidden></label></div>
     <label class="inline"><input type="checkbox" id="replace"> Replace papers I already scanned</label>
     ${driveLine()}<ul class="log" id="log" aria-live="polite"></ul></section>`;
@@ -123,7 +123,8 @@ function paper(q, cid, no) {
   const r = result(q, cid, no); if (!r) { location.hash = `#/quiz/${q.id}/scores`; return; }
   view.innerHTML = head(esc(studentName(cid, no)), `#/quiz/${q.id}/scores`) + `<section class="pad"><p class="sum"><b>${r.score}</b> of ${r.total}${r.pending ? ` · ${r.pending} to check` : ''}</p>
     ${r.detail.map(({ item, scan, v }) => { const a = scan?.answers[item.i]; return `<div class="line" data-i="${item.i}" data-scan="${esc(scan?.id || '')}"><span class="num">${item.n}</span><div class="ans">${a?.lines ? cropImgs(a) : ''}<p><b>${esc(v.shown || (v.why === 'missing' ? 'Page not scanned' : v.why === 'unread' ? 'Not read yet' : 'Blank'))}</b> <span>Key: ${esc(item.key || 'none')}${v.why === 'teacher' ? ' · marked by you' : ''}</span></p></div>${a ? `<div class="row marks sm"><button data-act="mark" data-m="1" class="ok" aria-label="Correct" aria-pressed="${v.mark === 1}">✓</button><button data-act="mark" data-m="0" class="no" aria-label="Wrong" aria-pressed="${v.mark === 0}">✗</button></div>` : ''}</div>`; }).join('')}
-    <div class="photos">${scansOf(q.id, cid).filter((s) => s.no === no).map((s) => `<img src="${s.thumb}" alt="Page ${s.page}">`).join('')}</div><button class="quiet bad" data-act="delPaper">Delete this paper</button></section>`;
+    <div class="photos">${scansOf(q.id, cid).filter((s) => s.no === no).map((s) => `<canvas data-paper="${esc(s.id)}" role="img" aria-label="Page ${s.page}"></canvas>`).join('')}</div><button class="quiet bad" data-act="delPaper">Delete this paper</button></section>`;
+  for (const c of view.querySelectorAll('[data-paper]')) drawPaper(c, q, S.scans.get(c.dataset.paper)).catch(() => {});
 }
 
 function classes() {
@@ -154,31 +155,54 @@ function render(keep) {
 }
 
 /* ---------- Scanning ---------- */
-const PROBLEM = { noqr: 'No QR code found', otherqr: 'This is not a markAhan Scan sheet', corners: 'Some black squares are hidden or cut off', geometry: 'The paper is too tilted', quiz: 'This sheet belongs to a quiz that is not on this device', old: 'This sheet was printed before the quiz layout changed' };
+const PROBLEM = { noqr: 'No answer sheet found', code: 'The QR code is too blurry or too small. Take the picture closer', otherqr: 'This is not a markAhan Scan sheet', corners: 'Some black squares are hidden or cut off', geometry: 'The paper is too tilted', quiz: 'This sheet belongs to a quiz that is not on this device', old: 'This sheet was printed before the quiz layout changed' };
 function scaleTo(src, most) { const k = Math.min(1, most / Math.max(src.width, src.height)), c = document.createElement('canvas'); c.width = Math.round(src.width * k); c.height = Math.round(src.height * k); const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(src, 0, 0, c.width, c.height); return c; }
-async function storeSheet(img, classId, replace) {
-  const f = locate(img); if (!f.map) return { error: PROBLEM[f.error] };
+async function storeSheet(img, classId, replace, spotted) {
+  let f = spotted || locate(img); if (!f.map) return { error: PROBLEM[f.error] };
   const q = S.quizzes.get(f.meta.quizId); if (!q) return { error: PROBLEM.quiz };
   if (f.meta.code !== structureCode(q)) return { error: PROBLEM.old };
   const page = layoutFields(q).pages[f.meta.page - 1]; if (!page) return { error: PROBLEM.old };
+  f = unbend(img, f, page, !f.meta.no);
   const cid = f.meta.classId !== '0' && S.classes.has(f.meta.classId) ? f.meta.classId : classId, got = readSheet(img, f, page, !f.meta.no);
   const id = scanId(q.id, cid, got.no, f.meta.page), name = studentName(cid, got.no);
   if (S.scans.has(id) && !replace) return { dup: true, name, quiz: q };
-  const c = document.createElement('canvas'), k = 700 / Math.max(img.width, img.height); c.width = img.width * k; c.height = img.height * k;
-  const t = document.createElement('canvas'); t.width = img.width; t.height = img.height; t.getContext('2d').putImageData(img, 0, 0); c.getContext('2d').drawImage(t, 0, 0, c.width, c.height);
-  const old = S.scans.get(id)?.drive?.id, scan = { id, quizId: q.id, classId: cid, no: got.no, page: f.meta.page, at: Date.now(), answers: got.answers, thumb: c.toDataURL('image/jpeg', 0.6), photo: true, ...(old ? { drive: { id: old, at: 0 } } : {}) };
-  const big = scaleTo(t, 1600), blob = await new Promise((r) => big.toBlob(r, 'image/jpeg', 0.7));
+  const big = straighten(img, f), c = scaleTo(big, 700);
+  const old = S.scans.get(id)?.drive?.id, scan = { id, quizId: q.id, classId: cid, no: got.no, page: f.meta.page, at: Date.now(), answers: got.answers, thumb: c.toDataURL('image/jpeg', 0.6), photo: true, flat: true, ...(old ? { drive: { id: old, at: 0 } } : {}) };
+  const blob = await new Promise((r) => big.toBlob(r, 'image/jpeg', 0.75));
   try { await putScan(scan, { blob, w: big.width, h: big.height }); } catch (e) { toast(e.message, true); throw e; }
   runQueue(); runDrive();
   const r = got.no ? result(q, cid, got.no) : null;
-  return { name, quiz: q, unknown: !got.no, text: !r ? 'choose the student on the Scores tab' : r.missing ? `page ${f.meta.page} saved` : `${r.score} of ${r.total}${r.pending ? `, ${r.pending} to check` : ''}` };
+  return { name, quiz: q, scan, page: big, unknown: !got.no, text: !r ? 'choose the student on the Scores tab' : r.missing ? `page ${f.meta.page} saved` : `${r.score} of ${r.total}${r.pending ? `, ${r.pending} to check` : ''}` };
 }
+// The straightened paper with its marks: green is right, red is wrong, orange still needs checking.
+function drawMarks(c, q, scan) {
+  const x = c.getContext('2d'), k = c.width / 210; x.lineWidth = Math.max(2, k * 0.55);
+  const ring = (b, col) => { x.strokeStyle = col; x.beginPath(); x.arc(b.x * k, b.y * k, 2.9 * k, 0, 7); x.stroke(); };
+  for (const f of layoutFields(q).pages[scan.page - 1] || []) {
+    const v = markItem(f.item, scan), col = v.mark === null ? '#d97706' : v.mark ? '#15803d' : '#c81e1e', a = scan.answers[f.item.i];
+    if (f.kind !== 'bubbles') { x.strokeStyle = col; for (const l of f.lines) x.strokeRect(l.x * k, l.y * k, l.w * k, l.h * k); continue; }
+    const right = f.bubbles.find((b) => b.label === f.item.key); if (v.mark === 0 && right) ring(right, '#15803d');
+    if (a?.pick >= 0) ring(f.bubbles[a.pick], col); else if (v.mark === null && right) ring(right, col);
+  }
+}
+async function drawPaper(c, q, scan) {
+  const p = await getPhoto(scan.id), b = await createImageBitmap(p ? p.blob : await (await fetch(scan.thumb)).blob());
+  c.width = b.width; c.height = b.height; c.getContext('2d').drawImage(b, 0, 0); b.close(); if (scan.flat) drawMarks(c, q, scan);
+}
+function preview(o) {
+  const box = $('#shot'); if (!box || !o.page) return; closePreview();
+  drawMarks(o.page, o.quiz, o.scan); box.className = 'shot' + (cam ? '' : ' alone'); box.dataset.scan = o.scan.id;
+  box.innerHTML = `<div class="row"><span><b>${esc(o.name)}</b><br>${esc(o.text)}</span></div><div class="pic"></div><div class="row"><button class="quiet" data-act="scanAgain">Scan again</button><button data-act="nextPaper">${cam ? 'Next paper' : 'Close'}</button></div>`;
+  box.querySelector('.pic').append(o.page); o.page.onclick = () => { clearTimeout(preview.t); box.dataset.keep = '1'; };
+  if (cam) preview.t = setTimeout(closePreview, 5000); // tapping the picture keeps it open
+}
+function closePreview() { clearTimeout(preview.t); const b = $('#shot'); if (b) { b.innerHTML = ''; b.className = ''; delete b.dataset.keep; } }
 function logScan(o, label) {
   const l = $('#log'); if (!l) return; const li = document.createElement('li'); li.className = o.error ? 'bad' : o.dup || o.unknown ? 'warn' : '';
   li.textContent = o.error ? `${label || 'Photo'}: ${o.error}` : o.dup ? `${o.name}: already scanned` : `${o.name}: ${o.text}`; l.prepend(li);
 }
 let cam = null;
-function stopCamera() { if (!cam) return; cam.on = false; cam.stream.getTracks().forEach((t) => t.stop()); cam = null; const b = $('#camBtn'); if (b) { b.textContent = 'Start camera'; $('#video').hidden = true; $('#overlay').getContext('2d').clearRect(0, 0, 9999, 9999); } }
+function stopCamera() { if (!cam) return; cam.on = false; cam.stream.getTracks().forEach((t) => t.stop()); cam = null; document.body.classList.remove('scanning'); $('.cam')?.classList.remove('live'); if (history.state?.cam) history.back(); const b = $('#camBtn'); if (b) { b.textContent = 'Start camera'; $('#video').hidden = true; $('#overlay').getContext('2d').clearRect(0, 0, 9999, 9999); closePreview(); } }
 function beep(ok) { try { const a = (beep.a ||= new AudioContext()), o = a.createOscillator(), g = a.createGain(); o.frequency.value = ok ? 880 : 330; g.gain.setValueAtTime(0.12, a.currentTime); g.gain.exponentialRampToValueAtTime(0.001, a.currentTime + 0.18); o.connect(g).connect(a.destination); o.start(); o.stop(a.currentTime + 0.2); } catch { /* silent */ } navigator.vibrate?.(ok ? 60 : [60, 60, 60]); }
 async function startCamera() {
   if (cam) return stopCamera();
@@ -186,33 +210,59 @@ async function startCamera() {
   let stream; try { stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 2560 }, height: { ideal: 1440 } } }); }
   catch (e) { return toast(e.name === 'NotAllowedError' ? 'Camera access is blocked. Allow it in the browser settings for this page.' : 'No camera could be opened. You can still choose photos.', true); }
   const v = $('#video'); if (!v) { stream.getTracks().forEach((t) => t.stop()); return; }
-  const me = (cam = { on: true, stream }); v.srcObject = stream; v.hidden = false; await v.play(); $('#camBtn').textContent = 'Stop camera';
-  const msg = $('#camMsg'), ov = $('#overlay'); let last = null, locked = null, empty = 0, tick = 0;
-  const say = (t, c = '') => { msg.textContent = t; msg.className = c; };
+  const me = (cam = { on: true, stream, locked: null }); closePreview(); v.srcObject = stream; v.hidden = false; await v.play(); $('#camBtn').textContent = 'Stop camera'; $('.cam').classList.add('live'); document.body.classList.add('scanning'); history.pushState({ cam: 1 }, ''); // the phone's Back button closes the camera
+  const track = stream.getVideoTracks()[0], can = track.getCapabilities?.() || {}, modes = can.focusMode || [], set = (c) => track.applyConstraints({ advanced: [c] }).catch(() => {});
+  if (modes.includes('continuous')) set({ focusMode: 'continuous' });
+  // Asks the camera to focus again on one spot (0..1 across and down), then lets it keep focusing by itself.
+  let focused = 0; me.focus = async (x, y) => {
+    focused = Date.now(); if (!modes.includes('single-shot')) return;
+    await set({ focusMode: 'single-shot', ...(can.pointsOfInterest !== undefined || navigator.mediaDevices.getSupportedConstraints().pointsOfInterest ? { pointsOfInterest: [{ x, y }] } : {}) });
+    if (modes.includes('continuous')) setTimeout(() => { if (me.on && Date.now() - focused > 1400) set({ focusMode: 'continuous' }); }, 1500);
+  };
+  me.torch = (on) => set({ torch: on }); $('#torch').hidden = !can.torch;
+  const refocus = (f, big) => { if (Date.now() - focused < 2500) return; const p = Object.values(f.points || {}), mid = (i, size) => (p.length ? p.reduce((t, q) => t + q[i], 0) / p.length / size : 0.5); me.focus(mid(0, big.width), mid(1, big.height)); };
+  $('.cam .view').onclick = (e) => { if (!me.on || e.target.closest('#shot')) return; const b = v.getBoundingClientRect(), k = Math.min(b.width / v.videoWidth, b.height / v.videoHeight), at = (p, size, n) => Math.min(1, Math.max(0, (p - (size - n * k) / 2) / (n * k))); me.focus(at(e.clientX - b.left, b.width, v.videoWidth), at(e.clientY - b.top, b.height, v.videoHeight)); };
+  const msg = $('#camMsg'), ov = $('#overlay'); let last = null, since = 0, empty = 0, tick = 0, soft = 0;
+  const say = (t, c = '') => { if (msg.textContent !== t) msg.textContent = t; msg.className = c; };
   while (me.on && $('#video') === v) {
-    await new Promise((r) => setTimeout(r, 90)); if (!me.on || !v.videoWidth) continue;
-    const small = scaleCanvas(v, v.videoWidth, v.videoHeight, 1280), f = locate(small, tick++ % 2 ? [1280] : [850]);
-    ov.width = small.width; ov.height = small.height; const x = ov.getContext('2d');
-    if (f.points) { x.lineWidth = 6; x.strokeStyle = '#2fbf71'; for (const p of Object.values(f.points)) x.strokeRect(p[0] - 16, p[1] - 16, 32, 32); }
-    if (f.error === 'noqr') { if (++empty > 4) last = null; if (empty > 4) { locked = null; say('Looking for a sheet'); } continue; }
-    empty = 0; if (!f.map) { last = null; if (!locked) say(PROBLEM[f.error] || 'Hold still'); continue; }
-    const key = Object.values(f.meta).join() + ':' + (f.meta.no || readSheet(small, f, [], true).no);
-    if (key === locked) continue;
+    await new Promise((r) => setTimeout(r, 60)); if (!me.on || !v.videoWidth || $('#shot')?.dataset.keep) continue;
+    const big = scaleCanvas(v, v.videoWidth, v.videoHeight, 2560), short = Math.min(big.width, big.height); let f = locateMarks(big);
+    if (!f?.map && tick++ % 3 === 0) { const g = locateQR(big, [[1280], [850], [2560]][Math.floor(tick / 3) % 3]); if (g.error !== 'noqr' || !f) f = g; }
+    f ||= { error: 'noqr' }; drawGuide(ov, big, f);
+    if (!f.map) {
+      last = null; if (++empty > 5) me.locked = null; if (me.locked) continue;
+      if (f.error === 'code') say(f.wide < 0.62 ? 'Move closer until the squares reach the corner windows' : 'Waiting on auto-focus'); if (f.error === 'code') { if (++soft > 2) refocus(f, big); } else if (f.error !== 'noqr') say(PROBLEM[f.error] || 'Hold still'); else if (empty > 3) { say('Put the black squares in the four corner windows'); if (empty > 12) refocus(f, big); } continue;
+    }
+    empty = 0; const key = Object.values(f.meta).join() + ':' + (f.meta.no || readSheet(big, f, [], true).no); if (key === me.locked) continue;
     const move = last?.key === key ? Math.max(...Object.keys(f.points).map((k) => (last.points[k] ? Math.hypot(f.points[k][0] - last.points[k][0], f.points[k][1] - last.points[k][1]) : 99))) : 99;
-    last = { key, points: f.points }; if (move > small.width * 0.012 || sharpness(small, f) < 0.25) { say('Hold still'); continue; }
-    const full = scaleCanvas(v, v.videoWidth, v.videoHeight, 2560); let o; try { o = await storeSheet(full, $('#scanClass').value, $('#replace').checked); } catch { stopCamera(); return; }
-    if (o.error === PROBLEM.noqr || o.error === PROBLEM.corners) continue;
-    locked = key; last = null; beep(!o.error && !o.dup && !o.unknown); logScan(o, 'Sheet'); say(o.error || (o.dup ? `${o.name}: already scanned` : `${o.name}: ${o.text}. Next paper.`), o.error ? 'bad' : 'good');
+    last = { key, points: f.points }; if (move > short * 0.012) { since = Date.now(); say('Hold still'); continue; }
+    const quiz = S.quizzes.get(f.meta.quizId), dots = dotsPerMm(f), sharp = sharpness(big, f);
+    if (quiz && dots < 3.6 && dots * 210 < short * 0.62 && flatten(quiz).some((i) => isWritten(i.type))) { say('Move closer so the handwriting can be read'); continue; }
+    if (sharp < (Date.now() - since > 1500 ? 0.24 : 0.36)) { say('Waiting on auto-focus'); if (++soft > 2) refocus(f, big); continue; } // a slightly soft picture is accepted after a moment
+    let o; try { o = await storeSheet(big, $('#scanClass').value, $('#replace').checked, f); } catch { stopCamera(); return; }
+    me.locked = key; last = null; soft = 0; beep(!o.error && !o.dup && !o.unknown); logScan(o, 'Sheet'); say(o.error || (o.dup ? `${o.name}: already scanned` : `${o.name}: ${o.text}. Next paper.`), o.error ? 'bad' : 'good'); preview(o);
   }
 }
+// Four corner windows to line the black squares up with. They are only a guide: tilted papers are still read.
+function drawGuide(ov, big, f) {
+  const k = 960 / Math.max(big.width, big.height), w = (ov.width = Math.round(big.width * k)), h = (ov.height = Math.round(big.height * k)), x = ov.getContext('2d');
+  const pw = Math.min(w * 0.88, h * 0.88 * 210 / 297), mm = pw / 210, l = (w - pw) / 2, t = (h - pw * 297 / 210) / 2, s = 46 * mm; // where the page would sit if held straight
+  x.fillStyle = 'rgba(0,0,0,.45)'; x.fillRect(0, 0, w, h);
+  for (const n of ['tl', 'tr', 'bl', 'br']) {
+    const cx = l + MARKERS[n][0] * mm, cy = t + MARKERS[n][1] * mm, x0 = Math.max(0, cx - s / 2), y0 = Math.max(0, cy - s / 2), ww = Math.min(w, cx + s / 2) - x0, hh = Math.min(h, cy + s / 2) - y0;
+    x.clearRect(x0, y0, ww, hh); x.lineWidth = 2; x.strokeStyle = 'rgba(255,255,255,.8)'; x.strokeRect(x0, y0, ww, hh);
+  }
+  if (!f.points) return; const p = f.points, r = Math.hypot(p.tl[0] - p.tr[0], p.tl[1] - p.tr[1]) * k / 184 * 5.6;
+  x.lineWidth = 5; x.strokeStyle = '#1fe03a'; for (const n of ['tl', 'tr', 'bl', 'br']) x.strokeRect(p[n][0] * k - r, p[n][1] * k - r, 2 * r, 2 * r);
+}
 async function importPhotos(files) {
-  const cid = $('#scanClass').value, rep = $('#replace').checked; let ok = 0;
+  const cid = $('#scanClass').value, rep = $('#replace').checked; let ok = 0, shown = null;
   for (const [i, f] of files.entries()) {
     const m = $('#camMsg'); if (m) m.textContent = `Reading photo ${i + 1} of ${files.length}`;
-    try { const b = await createImageBitmap(f, { imageOrientation: 'from-image' }); let o = await storeSheet(scaleCanvas(b, b.width, b.height, 2600), cid, rep); if (o.error === PROBLEM.noqr) o = await storeSheet(scaleCanvas(b, b.width, b.height, 1500), cid, rep); b.close(); if (!o.error) ok++; logScan(o, f.name); } catch { logScan({ error: 'This photo could not be opened' }, f.name); }
+    try { const b = await createImageBitmap(f, { imageOrientation: 'from-image' }); let o = await storeSheet(scaleCanvas(b, b.width, b.height, 2600), cid, rep); if (o.error === PROBLEM.noqr || o.error === PROBLEM.code) o = await storeSheet(scaleCanvas(b, b.width, b.height, 1500), cid, rep); b.close(); if (!o.error) ok++; if (o.page) shown = o; logScan(o, f.name); } catch { logScan({ error: 'This photo could not be opened' }, f.name); }
     await new Promise((r) => setTimeout(r));
   }
-  const m = $('#camMsg'); if (m) m.textContent = `${ok} of ${plural(files.length, 'photo')} read.`;
+  const m = $('#camMsg'); if (m) m.textContent = `${ok} of ${plural(files.length, 'photo')} read.`; if (shown) preview(shown);
 }
 
 /* ---------- Reading handwriting in the background ---------- */
@@ -297,6 +347,9 @@ const acts = {
   async setKey(b) { const q = curQuiz(), it = q.sections[b.closest('.sec').dataset.si].items[b.closest('li').dataset.ii]; it.key = it.key === b.dataset.l ? '' : b.dataset.l; for (const x of b.parentElement.querySelectorAll('.bub')) x.setAttribute('aria-pressed', x.dataset.l === it.key); await save('quizzes', q); },
   pdf() { const q = curQuiz(), cls = S.classes.get(printOpt.classId), o = { classId: printOpt.classId, className: cls?.name || '' }; const list = printOpt.kind === 'each' ? students(cls) : [null]; if (!list.length) return toast('This class has no students yet.', true); saveFile(toPDF(list.flatMap((student) => buildPages(q, { ...o, student }))), `${safeName(q.title)}${cls ? ' - ' + safeName(cls.name) : ''}.pdf`); },
   camera: startCamera,
+  nextPaper: closePreview,
+  torch(b) { const on = b.getAttribute('aria-pressed') !== 'true'; b.setAttribute('aria-pressed', on); b.textContent = on ? 'Light on' : 'Light'; cam?.torch(on); },
+  async scanAgain(b) { const id = b.closest('[data-scan]').dataset.scan; await dropScan(id); if (cam) cam.locked = null; closePreview(); $('#camMsg').textContent = 'Put the black squares in the four corner windows'; $('#camMsg').className = ''; $('#log li')?.remove(); showDrive(); },
   async mark(b) { const box = b.closest('[data-scan]'), scan = S.scans.get(box.dataset.scan), i = +b.closest('[data-i]').dataset.i; await setMark(scan, i, +b.dataset.m); render(true); },
   async acceptAll(b) { const i = +b.closest('[data-i]').dataset.i, g = toCheck(curQuiz()).groups.find((x) => x[0].item.i === i) || []; for (const x of g) if (x.v.suggest !== undefined) await setMark(x.scan, i, x.v.suggest); render(true); },
   async delScan(b) { if (!await ask('Delete this scan?', 'You can scan the paper again later.', 'Delete')) return; await dropScan(b.closest('[data-scan]').dataset.scan); render(true); },
@@ -342,7 +395,7 @@ document.addEventListener('change', async (e) => {
   if (t.id === 'restore') { try { const o = JSON.parse(await t.files[0].text()); if (o.app !== 'markahan-scan') throw 0; if (await ask('Restore this backup?', `It adds ${plural(o.quizzes.length, 'quiz').replace('quizs', 'quizzes')}, ${plural(o.classes.length, 'class').replace('classs', 'classes')} and ${plural(o.scans.length, 'scan')}. Items with the same ID are replaced by the backup.`, 'Restore')) { for (const k of ['quizzes', 'classes', 'scans']) for (const x of o[k]) await save(k, x); toast('Backup restored.'); runQueue(); } } catch { toast('That file is not a markAhan Scan backup.', true); } t.value = ''; return; }
   const h = changes[t.dataset?.in]; if (h) h(t, curQuiz());
 });
-addEventListener('hashchange', () => render()); addEventListener('online', () => runDrive()); addEventListener('offline', showDrive); document.addEventListener('visibilitychange', () => { if (document.hidden) stopCamera(); });
+addEventListener('popstate', () => { if (cam && !history.state?.cam) stopCamera(); }); addEventListener('hashchange', () => render()); addEventListener('online', () => runDrive()); addEventListener('offline', showDrive); document.addEventListener('visibilitychange', () => { if (document.hidden) stopCamera(); });
 
 const signed = finishSignIn(); await openStore(); hasReader = await readerReady().catch(() => false); render(); runQueue(); runDrive(); if (signed) toast(signed.error || 'Google Drive is connected.', !!signed.error);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
