@@ -1,0 +1,7 @@
+// The two addresses this app talks to. Neither value is a secret.
+export const CONFIG = {
+  // markAhan+'s public address for its phone apps (the same one the markAhan+ Offline page uses).
+  portal: 'https://script.google.com/macros/s/AKfycbweahYsIvit0rDlPFZePNv_2jW5xPidybCkIZ19ji_W0nEDHAJtUq-Hm3-DUtiCcjmi/exec',
+  // Google "Web application" client ID, so teachers can save papers to their own Drive. See README.md.
+  googleClientId: '',
+};

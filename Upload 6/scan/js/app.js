@@ -1,0 +1,349 @@
+import { TYPES, isWritten, flatten, totalPoints, labels, structureCode, layoutFields, buildPages, toSVG, toPDF } from './layout.js';
+import { locate, readSheet, scaleCanvas, sharpness } from './imaging.js';
+import { S, openStore, put, drop, getPhoto, putScan, dropScan, moveScan, getKV, setKV, newId, students, studentName, scansOf, scanId, result, toCheck } from './store.js';
+import { readerReady, downloadReader, readImage, READER_MB } from './reader.js';
+import { CONFIG } from './config.js';
+import { driveSet, driveOn, driveOff, signIn, finishSignIn, savePaper } from './drive.js';
+import { papersPDF } from './papers.js';
+import { fillRecord, pair, same } from './record.js';
+
+const $ = (s, r = document) => r.querySelector(s), view = $('#view');
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+let hasReader = false, readerError = '', route = [], printOpt = { classId: null, kind: 'each', count: 1 };
+
+function toast(msg, bad) { const t = $('#toast'); t.textContent = msg; t.className = 'show' + (bad ? ' bad' : ''); clearTimeout(toast.t); toast.t = setTimeout(() => { t.className = ''; }, bad ? 6000 : 3200); }
+function ask(title, body, ok) {
+  const d = $('#ask'); d.innerHTML = `<form method="dialog"><h2>${esc(title)}</h2><p>${esc(body)}</p><div class="row end"><button value="no" class="quiet">Cancel</button><button value="yes" class="danger">${esc(ok)}</button></div></form>`;
+  d.returnValue = ''; d.showModal(); return new Promise((r) => { d.onclose = () => r(d.returnValue === 'yes'); });
+}
+async function save(store, obj) { try { await put(store, obj); } catch (e) { toast(e.message, true); throw e; } }
+function saveFile(blob, name, share) {
+  const file = new File([blob], name, { type: blob.type });
+  if ((share ? /iPhone|iPad|iPod|Android/ : /iPhone|iPad|iPod/).test(navigator.userAgent) && navigator.canShare?.({ files: [file] })) { navigator.share({ files: [file] }).catch((e) => { if (e.name !== 'AbortError') toast('Could not open the share sheet.', true); }); return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+const safeName = (s) => (s || 'quiz').replace(/[^\p{L}\p{N} _-]+/gu, '').trim().slice(0, 60) || 'quiz';
+
+/* ---------- Screens ---------- */
+const TABS = [['key', 'Answers'], ['print', 'Print'], ['scan', 'Scan'], ['check', 'Check'], ['scores', 'Scores']];
+const head = (title, back, extra = '') => `<header class="top">${back ? `<a class="back" href="${back}" aria-label="Back">‹</a>` : ''}<h1>${title}</h1>${extra}</header>`;
+
+function home() {
+  const qs = [...S.quizzes.values()].sort((a, b) => b.made - a.made);
+  view.innerHTML = head('markAhan Scan') + `<section class="pad">
+    ${hasReader ? '' : `<div class="note"><b>Handwriting reader not on this device yet</b><p>Bubbles work now. To read written answers offline, download the reader once (${READER_MB} MB, use Wi-Fi).</p><button data-act="getReader">Download reader</button><progress id="dl" max="1" value="0" hidden></progress></div>`}
+    <div class="row between"><h2>Quizzes</h2><button data-act="newQuiz">New quiz</button></div>
+    ${qs.length ? `<ul class="list">${qs.map((q) => { const c = toCheck(q).count, n = scansOf(q.id).length; return `<li><a href="#/quiz/${q.id}/${n ? 'scores' : 'key'}"><b>${esc(q.title || 'Untitled quiz')}</b><span>${plural(flatten(q).length, 'item')} · ${plural(totalPoints(q), 'point')} · ${plural(n, 'page')} scanned</span></a>${c ? `<a class="tag" href="#/quiz/${q.id}/check">${c} to check</a>` : ''}</li>`; }).join('')}</ul>`
+    : '<p class="empty">No quizzes yet. Make one, print its answer sheets, then scan the papers with your phone.</p>'}</section>`;
+}
+
+const quizTabs = (q, tab) => head(esc(q.title || 'Untitled quiz'), '#/') + `<nav class="tabs">${TABS.map(([k, n]) => `<a href="#/quiz/${q.id}/${k}" ${k === tab ? 'aria-current="page"' : ''}>${n}${k === 'check' && toCheck(q).count ? `<i>${toCheck(q).count}</i>` : ''}</a>`).join('')}</nav>`;
+
+function keyTab(q) {
+  const locked = scansOf(q.id).length > 0; let n = 0;
+  view.innerHTML = quizTabs(q, 'key') + `<section class="pad"><label class="field">Title<input data-in="title" value="${esc(q.title)}" maxlength="80" placeholder="Science 7 Quiz 1"></label>
+    ${locked ? '<p class="note">Papers have been scanned, so the number of items is locked. You can still correct the answers, and scores update by themselves. <button class="link" data-act="copyQuiz">Make a copy to change the layout</button></p>' : ''}
+    ${q.sections.map((s, si) => `<fieldset class="sec" data-si="${si}"><legend>${TYPES[s.type].name}</legend>
+      <div class="row wrap"><label>Items <input type="number" inputmode="numeric" min="1" max="100" value="${s.items.length}" data-in="count" ${locked ? 'disabled' : ''}></label>
+      ${s.type === 'mc' ? `<label>Choices <select data-in="choices" ${locked ? 'disabled' : ''}>${[3, 4, 5].map((c) => `<option ${c === s.choices ? 'selected' : ''}>${c}</option>`).join('')}</select></label>` : ''}
+      <label>Points each <input type="number" inputmode="numeric" min="1" max="50" value="${s.points}" data-in="points"></label>
+      ${locked ? '' : `<button class="link bad" data-act="delSection">Remove</button>`}</div>
+      ${isWritten(s.type) ? '<p class="hint">Type the accepted answers. Separate different ones with a semicolon, like: H2O; water</p>' : ''}
+      <ol class="${isWritten(s.type) ? 'written' : 'keys'}">${s.items.map((it, ii) => { n++; const it2 = { type: s.type, choices: s.choices }; return `<li data-ii="${ii}"><span class="num">${n}</span>${isWritten(s.type) ? `<input data-in="answer" aria-label="Answers for item ${n}" value="${esc(it.key)}" autocapitalize="off" placeholder="Accepted answers">` : labels(it2).map((l) => `<button class="bub" data-act="setKey" data-l="${l}" aria-pressed="${it.key === l}" aria-label="Item ${n}: ${l}">${l}</button>`).join('')}</li>`; }).join('')}</ol></fieldset>`).join('')}
+    ${locked ? '' : `<h2>Add items</h2><div class="row wrap">${Object.entries(TYPES).map(([k, t]) => `<button class="quiet" data-act="addSection" data-t="${k}">${t.name}</button>`).join('')}</div>`}
+    <hr><div class="row wrap"><button class="quiet" data-act="copyQuiz">Copy quiz</button><button class="quiet bad" data-act="delQuiz">Delete quiz</button></div></section>`;
+}
+
+const classSelect = (val, none, attr) => `<select ${attr}>${none ? `<option value="0">${none}</option>` : ''}${[...S.classes.values()].map((c) => `<option value="${c.id}" ${c.id === val ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>`;
+
+function printTab(q) {
+  if (!flatten(q).length) { view.innerHTML = quizTabs(q, 'print') + '<p class="empty pad">Add items on the Answers tab first.</p>'; return; }
+  if (!S.classes.has(printOpt.classId)) printOpt.classId = S.classes.keys().next().value || '0';
+  if (printOpt.classId === '0') printOpt.kind = 'blank';
+  const cls = S.classes.get(printOpt.classId), first = students(cls)[0], pages = buildPages(q, { classId: printOpt.classId, className: cls?.name, student: printOpt.kind === 'each' ? first : null });
+  view.innerHTML = quizTabs(q, 'print') + `<section class="pad"><label class="field">Class${classSelect(printOpt.classId, 'No class', 'data-in="pClass"')}</label>
+    ${cls ? `<div class="choice"><label><input type="radio" name="k" data-in="pKind" value="each" ${printOpt.kind === 'each' ? 'checked' : ''}> One sheet per student, name already printed (${students(cls).length})</label><label><input type="radio" name="k" data-in="pKind" value="blank" ${printOpt.kind === 'blank' ? 'checked' : ''}> Blank sheet to photocopy, students shade their number</label></div>` : '<p class="hint">Without a class list, students shade a number. <a href="#/classes">Add a class</a> to print their names.</p>'}
+    <button data-act="pdf">Save PDF (${plural(pages.length * (printOpt.kind === 'each' ? students(cls).length : 1), 'page')})</button>
+    <p class="hint">Print on A4 at any scale, as long as all black squares show. Use dark pencil or pen.</p>
+    <div class="sheets">${pages.map(toSVG).join('')}</div></section>`;
+}
+
+function scanTab(q) {
+  if (!flatten(q).length) { view.innerHTML = quizTabs(q, 'scan') + '<p class="empty pad">Add items on the Answers tab first.</p>'; return; }
+  const cid = getKV('scanClass:' + q.id, S.classes.keys().next().value || '0');
+  view.innerHTML = quizTabs(q, 'scan') + `<section class="pad"><label class="field">Class for sheets without a printed name${classSelect(cid, 'No class', 'id="scanClass" data-in="scanClass"')}</label>
+    <div class="cam"><video id="video" playsinline muted hidden></video><canvas id="overlay"></canvas><p id="camMsg">Hold the phone above the paper so all the black squares show. It takes the picture by itself.</p></div>
+    <div class="row wrap"><button data-act="camera" id="camBtn">Start camera</button><label class="btn quiet">Choose photos<input type="file" id="photos" accept="image/*" multiple hidden></label></div>
+    <label class="inline"><input type="checkbox" id="replace"> Replace papers I already scanned</label>
+    ${driveLine()}<ul class="log" id="log" aria-live="polite"></ul></section>`;
+}
+
+const readerLine = (c) => (!c.unread ? '' : hasReader ? (readerError ? `<p class="note bad">The reader stopped: ${esc(readerError)} You can mark these by hand. <button class="link" data-act="retryReader">Try again</button></p>` : `<p class="note">Reading handwriting. ${plural(c.unread, 'answer')} left. You can start marking now.</p>`) : `<p class="note">The handwriting reader is not on this device, so mark these by eye, or <a href="#/">download it</a>.</p>`);
+const cropImgs = (a) => (a.lines ? a.lines.filter((l) => !l.blank).map((l) => `<img src="${l.image}" alt="Written answer">`).join('') : a.image ? `<img src="${a.image}" alt="Shaded row">` : '');
+const WHY = { near: 'Close to the answer', no: 'Does not match', unsure: 'Not sure, please look', unread: 'Not read yet', double: 'More than one shaded', faint: 'Shading is light' };
+
+function checkTab(q) {
+  const c = toCheck(q);
+  view.innerHTML = quizTabs(q, 'check') + `<section class="pad">${c.nokey ? `<p class="note">${plural(c.nokey, 'answer')} cannot be scored because the item has no key. <a href="#/quiz/${q.id}/key">Add the answers</a></p>` : ''}${readerLine(c)}
+    ${c.groups.map((g) => { const it = g[0].item, sug = g.filter((x) => x.v.suggest !== undefined).length; return `<article class="group" data-i="${it.i}"><header class="row between"><h2>Item ${it.n} <small>${esc(it.key)}</small></h2>${sug > 1 ? `<button class="quiet" data-act="acceptAll">Accept ${sug} suggestions</button>` : ''}</header>
+      <div class="cards">${g.map(({ scan, v }) => `<div class="card" data-scan="${esc(scan.id)}"><div class="crop">${cropImgs(scan.answers[it.i])}</div><p><b>${esc(v.shown || '')}</b> <span>${WHY[v.why] || ''} · ${esc(studentName(scan.classId, scan.no))}</span></p>
+      <div class="row marks"><button data-act="mark" data-m="1" class="ok ${v.suggest === 1 ? 'sug' : ''}">✓ Correct</button><button data-act="mark" data-m="0" class="no ${v.suggest === 0 ? 'sug' : ''}">✗ Wrong</button></div></div>`).join('')}</div></article>`; }).join('')}
+    ${c.count ? '' : `<p class="empty">Nothing to check. ${scansOf(q.id).length ? `<a href="#/quiz/${q.id}/scores">See the scores</a>` : 'Scan some papers first.'}</p>`}</section>`;
+}
+
+const REC = [['WW', 'Written Works', 15], ['PT', 'Performance Tasks', 10], ['ST1', 'Summative Test 1', 0], ['ST2', 'Summative Test 2', 0], ['TE', 'Term Exam', 0]];
+const classIds = (q) => { const ids = new Set(scansOf(q.id).map((s) => s.classId)); return [...ids]; };
+function rowsFor(q, cid) {
+  const list = S.classes.has(cid) ? students(S.classes.get(cid)) : [], extra = [...new Set(scansOf(q.id, cid).map((s) => s.no))].filter((n) => n && !list.some((s) => s.no === n)).sort((a, b) => a - b).map((no) => ({ no, name: `Student no. ${no}`, sex: no > 40 ? 'F' : 'M', row: no > 40 ? no + 14 : no + 13 }));
+  return [...list, ...extra].map((s) => ({ ...s, r: result(q, cid, s.no) }));
+}
+const done = (s) => s.r && !s.r.pending && !s.r.missing;
+
+function scoresTab(q) {
+  const ids = classIds(q);
+  if (!ids.length) { view.innerHTML = quizTabs(q, 'scores') + '<p class="empty pad">No papers scanned yet.</p>'; return; }
+  const cid = ids.includes(scoresTab.cid) ? scoresTab.cid : (scoresTab.cid = ids[0]), rows = rowsFor(q, cid), ok = rows.filter(done), rec = { term: 1, comp: 'WW', no: 1, ...(q.record || {}) };
+  const lost = scansOf(q.id, cid).filter((s) => !s.no), avg = ok.length ? ok.reduce((a, s) => a + s.r.score, 0) / ok.length : 0;
+  const stats = flatten(q).map((it) => { const m = rows.filter((s) => s.r).map((s) => s.r.detail[it.i].v.mark).filter((v) => v !== null); return { it, p: m.length ? m.reduce((a, b) => a + b, 0) / m.length : null }; }).filter((x) => x.p !== null).sort((a, b) => a.p - b.p);
+  const filled = getKV('filled:' + q.id + ':' + cid);
+  view.innerHTML = quizTabs(q, 'scores') + `<section class="pad">${ids.length > 1 ? `<label class="field">Class<select data-in="sClass">${ids.map((i) => `<option value="${i}" ${i === cid ? 'selected' : ''}>${esc(S.classes.get(i)?.name || 'No class')}</option>`).join('')}</select></label>` : `<p class="hint">${esc(S.classes.get(cid)?.name || 'No class')}</p>`}
+    ${lost.length ? `<div class="note"><b>${plural(lost.length, 'paper')} without a clear student number</b>${lost.map((s) => `<div class="row wrap lost" data-scan="${esc(s.id)}"><img src="${s.thumb}" alt="Scanned paper"><select data-in="assign"><option value="">Whose paper is this?</option>${(S.classes.has(cid) ? students(S.classes.get(cid)) : Array.from({ length: 80 }, (_, i) => ({ no: i + 1, name: 'Student no. ' + (i + 1) }))).map((x) => `<option value="${x.no}">${esc(x.name)}</option>`).join('')}</select><button class="link bad" data-act="delScan">Delete</button></div>`).join('')}</div>` : ''}
+    <p class="sum"><b>${ok.length}</b> of ${rows.length} done · average <b>${avg.toFixed(1)}</b> of ${totalPoints(q)}</p>
+    <table><thead><tr><th>No.</th><th>Student</th><th class="r">Score</th></tr></thead><tbody>${rows.map((s) => `<tr><td>${s.no}</td><td>${s.r ? `<a href="#/quiz/${q.id}/paper/${cid}/${s.no}">${esc(s.name)}</a>` : esc(s.name)}</td><td class="r">${!s.r ? '<span class="dim">No paper</span>' : done(s) ? `<b>${s.r.score}</b>` : `<span class="wait">${s.r.missing ? plural(s.r.missing, 'page') + ' missing' : s.r.pending + ' to check'}</span>`}</td></tr>`).join('')}</tbody></table>
+    <h2>Put scores in the class record</h2><div class="row wrap rec"><label>Term <select data-in="rTerm">${[1, 2, 3].map((t) => `<option ${t === rec.term ? 'selected' : ''}>${t}</option>`).join('')}</select></label><label>Goes to <select data-in="rComp">${REC.map(([k, n]) => `<option value="${k}" ${k === rec.comp ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+    ${REC.find((r) => r[0] === rec.comp)[2] ? `<label>Column <select data-in="rNo">${Array.from({ length: REC.find((r) => r[0] === rec.comp)[2] }, (_, i) => `<option ${i + 1 === rec.no ? 'selected' : ''}>${i + 1}</option>`).join('')}</select></label>` : ''}</div>
+    <div class="row wrap"><label class="btn ${ok.length && S.classes.has(cid) ? '' : 'off'}">Choose class record file<input type="file" id="record" hidden ${ok.length && S.classes.has(cid) ? '' : 'disabled'}></label><button class="quiet" data-act="csv">Save CSV</button></div>
+    <p class="hint">Choose the Excel class record you download from markAhan+. ${plural(ok.length, 'finished score')} will be matched by student name, and scores already there are never replaced. Then open the new file in Excel, save it, and upload it to markAhan+ as usual.${filled ? ` Last done ${new Date(filled.at).toLocaleString()} (${plural(filled.n, 'score')}).` : ''}</p>
+    <h2>Scanned papers</h2>${driveLine()}<button class="quiet" data-act="papers">Save papers as PDF</button>
+    ${stats.length ? `<h2>Hardest items</h2><ul class="bars">${stats.slice(0, 5).map((x) => `<li><span>Item ${x.it.n}</span><meter min="0" max="1" value="${x.p}"></meter><b>${Math.round(x.p * 100)}% correct</b></li>`).join('')}</ul>` : ''}</section>`;
+}
+
+function paper(q, cid, no) {
+  const r = result(q, cid, no); if (!r) { location.hash = `#/quiz/${q.id}/scores`; return; }
+  view.innerHTML = head(esc(studentName(cid, no)), `#/quiz/${q.id}/scores`) + `<section class="pad"><p class="sum"><b>${r.score}</b> of ${r.total}${r.pending ? ` · ${r.pending} to check` : ''}</p>
+    ${r.detail.map(({ item, scan, v }) => { const a = scan?.answers[item.i]; return `<div class="line" data-i="${item.i}" data-scan="${esc(scan?.id || '')}"><span class="num">${item.n}</span><div class="ans">${a?.lines ? cropImgs(a) : ''}<p><b>${esc(v.shown || (v.why === 'missing' ? 'Page not scanned' : v.why === 'unread' ? 'Not read yet' : 'Blank'))}</b> <span>Key: ${esc(item.key || 'none')}${v.why === 'teacher' ? ' · marked by you' : ''}</span></p></div>${a ? `<div class="row marks sm"><button data-act="mark" data-m="1" class="ok" aria-label="Correct" aria-pressed="${v.mark === 1}">✓</button><button data-act="mark" data-m="0" class="no" aria-label="Wrong" aria-pressed="${v.mark === 0}">✗</button></div>` : ''}</div>`; }).join('')}
+    <div class="photos">${scansOf(q.id, cid).filter((s) => s.no === no).map((s) => `<img src="${s.thumb}" alt="Page ${s.page}">`).join('')}</div><button class="quiet bad" data-act="delPaper">Delete this paper</button></section>`;
+}
+
+function classes() {
+  view.innerHTML = head('Classes') + `<section class="pad"><div class="row between"><h2>Your classes</h2><button class="quiet" data-act="newClass">New class</button></div><form class="note" id="portal"><b>Load from markAhan+</b><p>Use the app code and PIN of your Class Monitoring app. New students are added and printed student numbers never change.</p><div class="row wrap"><label>App code <input id="pCode" size="10" maxlength="9" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="ABCD-2345"></label><label>PIN <input id="pPin" size="4" maxlength="4" inputmode="numeric" type="password" autocomplete="off"></label><button data-act="loadClasses" type="button">Load classes</button></div></form>${S.classes.size ? `<ul class="list">${[...S.classes.values()].map((c) => `<li><a href="#/class/${c.id}"><b>${esc(c.name)}</b><span>${plural(students(c).length, 'student')}${c.subject ? ' · ' + esc(c.subject) : ''}</span></a></li>`).join('')}</ul>` : '<p class="empty">Add a class so sheets print with names and scores line up with your class record.</p>'}</section>`;
+}
+function classPage(c) {
+  view.innerHTML = head(esc(c.name), '#/classes') + `<section class="pad"><label class="field">Section name<input data-in="cName" value="${esc(c.name)}"></label><label class="field">Subject<input data-in="cSubject" value="${esc(c.subject || '')}" placeholder="Science"></label>
+    <p class="hint">Paste the names from your class record, one per line, in the same order. Boys are numbers 1 to 40 and girls 41 to 80, matching the class record rows.</p>
+    <div class="two"><label class="field">Boys<textarea data-in="boys" rows="14" spellcheck="false">${esc(c.boys.join('\n'))}</textarea></label><label class="field">Girls<textarea data-in="girls" rows="14" spellcheck="false">${esc(c.girls.join('\n'))}</textarea></label></div>
+    <button class="quiet bad" data-act="delClass">Delete class</button></section>`;
+}
+function settings() {
+  view.innerHTML = head('Settings') + `<section class="pad"><h2>Your Google Drive</h2><p class="hint">Scanned papers are saved on this phone and, when you connect it, in your own Google Drive, in a folder named markAhan Scan. They are never sent to the markAhan+ portal or its owner.</p>
+    ${!driveSet() ? '<p>Not set up yet. You can still save papers as a PDF from the Scores tab.</p>' : driveOn() ? '<p>Connected. New papers are saved by themselves for about an hour, then Google asks you to sign in again.</p><button class="quiet" data-act="driveOut">Disconnect</button>' : '<button data-act="driveIn">Connect my Google Drive</button>'}
+    <h2>Handwriting reader</h2>${hasReader ? '<p>On this device. Works without internet.</p>' : `<p>Not on this device yet.</p><button data-act="getReader">Download reader (${READER_MB} MB)</button><progress id="dl" max="1" value="0" hidden></progress>`}
+    <p class="hint">It reads English best and sometimes corrects a misspelled word by itself, so do not use it for spelling tests.</p>
+    <h2>Backup</h2><p class="hint">Quizzes, classes and scans are kept only on this device. Save a backup often, or use one to move to another phone. The full-size paper photos are not in the backup, so save those to Google Drive or as a PDF.</p><div class="row wrap"><button class="quiet" data-act="backup">Save backup</button><label class="btn quiet">Restore backup<input type="file" id="restore" accept=".json,application/json" hidden></label></div>
+    <h2>Offline</h2><p id="off">${navigator.serviceWorker?.controller ? 'Ready to use offline.' : 'Reload once while online to finish offline setup.'}</p></section>`;
+}
+
+function render(keep) {
+  const y = scrollY; route = (location.hash || '#/').slice(2).split('/'); stopCamera();
+  const [a, b, c, d, e] = route, q = S.quizzes.get(b);
+  document.querySelectorAll('#nav a').forEach((l) => l.toggleAttribute('data-on', l.dataset.k === (a === 'quiz' ? '' : a === 'class' ? 'classes' : a)));
+  if (a === 'quiz' && q) { if (c === 'paper') paper(q, d, +e); else ({ print: printTab, scan: scanTab, check: checkTab, scores: scoresTab }[c] || keyTab)(q); }
+  else if (a === 'classes') classes(); else if (a === 'class' && S.classes.has(b)) classPage(S.classes.get(b)); else if (a === 'settings') settings(); else home();
+  scrollTo(0, keep ? y : 0);
+}
+
+/* ---------- Scanning ---------- */
+const PROBLEM = { noqr: 'No QR code found', otherqr: 'This is not a markAhan Scan sheet', corners: 'Some black squares are hidden or cut off', geometry: 'The paper is too tilted', quiz: 'This sheet belongs to a quiz that is not on this device', old: 'This sheet was printed before the quiz layout changed' };
+function scaleTo(src, most) { const k = Math.min(1, most / Math.max(src.width, src.height)), c = document.createElement('canvas'); c.width = Math.round(src.width * k); c.height = Math.round(src.height * k); const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(src, 0, 0, c.width, c.height); return c; }
+async function storeSheet(img, classId, replace) {
+  const f = locate(img); if (!f.map) return { error: PROBLEM[f.error] };
+  const q = S.quizzes.get(f.meta.quizId); if (!q) return { error: PROBLEM.quiz };
+  if (f.meta.code !== structureCode(q)) return { error: PROBLEM.old };
+  const page = layoutFields(q).pages[f.meta.page - 1]; if (!page) return { error: PROBLEM.old };
+  const cid = f.meta.classId !== '0' && S.classes.has(f.meta.classId) ? f.meta.classId : classId, got = readSheet(img, f, page, !f.meta.no);
+  const id = scanId(q.id, cid, got.no, f.meta.page), name = studentName(cid, got.no);
+  if (S.scans.has(id) && !replace) return { dup: true, name, quiz: q };
+  const c = document.createElement('canvas'), k = 700 / Math.max(img.width, img.height); c.width = img.width * k; c.height = img.height * k;
+  const t = document.createElement('canvas'); t.width = img.width; t.height = img.height; t.getContext('2d').putImageData(img, 0, 0); c.getContext('2d').drawImage(t, 0, 0, c.width, c.height);
+  const old = S.scans.get(id)?.drive?.id, scan = { id, quizId: q.id, classId: cid, no: got.no, page: f.meta.page, at: Date.now(), answers: got.answers, thumb: c.toDataURL('image/jpeg', 0.6), photo: true, ...(old ? { drive: { id: old, at: 0 } } : {}) };
+  const big = scaleTo(t, 1600), blob = await new Promise((r) => big.toBlob(r, 'image/jpeg', 0.7));
+  try { await putScan(scan, { blob, w: big.width, h: big.height }); } catch (e) { toast(e.message, true); throw e; }
+  runQueue(); runDrive();
+  const r = got.no ? result(q, cid, got.no) : null;
+  return { name, quiz: q, unknown: !got.no, text: !r ? 'choose the student on the Scores tab' : r.missing ? `page ${f.meta.page} saved` : `${r.score} of ${r.total}${r.pending ? `, ${r.pending} to check` : ''}` };
+}
+function logScan(o, label) {
+  const l = $('#log'); if (!l) return; const li = document.createElement('li'); li.className = o.error ? 'bad' : o.dup || o.unknown ? 'warn' : '';
+  li.textContent = o.error ? `${label || 'Photo'}: ${o.error}` : o.dup ? `${o.name}: already scanned` : `${o.name}: ${o.text}`; l.prepend(li);
+}
+let cam = null;
+function stopCamera() { if (!cam) return; cam.on = false; cam.stream.getTracks().forEach((t) => t.stop()); cam = null; const b = $('#camBtn'); if (b) { b.textContent = 'Start camera'; $('#video').hidden = true; $('#overlay').getContext('2d').clearRect(0, 0, 9999, 9999); } }
+function beep(ok) { try { const a = (beep.a ||= new AudioContext()), o = a.createOscillator(), g = a.createGain(); o.frequency.value = ok ? 880 : 330; g.gain.setValueAtTime(0.12, a.currentTime); g.gain.exponentialRampToValueAtTime(0.001, a.currentTime + 0.18); o.connect(g).connect(a.destination); o.start(); o.stop(a.currentTime + 0.2); } catch { /* silent */ } navigator.vibrate?.(ok ? 60 : [60, 60, 60]); }
+async function startCamera() {
+  if (cam) return stopCamera();
+  if (!navigator.mediaDevices?.getUserMedia) return toast('The camera needs a secure (https) address. You can still choose photos.', true);
+  let stream; try { stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 2560 }, height: { ideal: 1440 } } }); }
+  catch (e) { return toast(e.name === 'NotAllowedError' ? 'Camera access is blocked. Allow it in the browser settings for this page.' : 'No camera could be opened. You can still choose photos.', true); }
+  const v = $('#video'); if (!v) { stream.getTracks().forEach((t) => t.stop()); return; }
+  const me = (cam = { on: true, stream }); v.srcObject = stream; v.hidden = false; await v.play(); $('#camBtn').textContent = 'Stop camera';
+  const msg = $('#camMsg'), ov = $('#overlay'); let last = null, locked = null, empty = 0, tick = 0;
+  const say = (t, c = '') => { msg.textContent = t; msg.className = c; };
+  while (me.on && $('#video') === v) {
+    await new Promise((r) => setTimeout(r, 90)); if (!me.on || !v.videoWidth) continue;
+    const small = scaleCanvas(v, v.videoWidth, v.videoHeight, 1280), f = locate(small, tick++ % 2 ? [1280] : [850]);
+    ov.width = small.width; ov.height = small.height; const x = ov.getContext('2d');
+    if (f.points) { x.lineWidth = 6; x.strokeStyle = '#2fbf71'; for (const p of Object.values(f.points)) x.strokeRect(p[0] - 16, p[1] - 16, 32, 32); }
+    if (f.error === 'noqr') { if (++empty > 4) last = null; if (empty > 4) { locked = null; say('Looking for a sheet'); } continue; }
+    empty = 0; if (!f.map) { last = null; if (!locked) say(PROBLEM[f.error] || 'Hold still'); continue; }
+    const key = Object.values(f.meta).join() + ':' + (f.meta.no || readSheet(small, f, [], true).no);
+    if (key === locked) continue;
+    const move = last?.key === key ? Math.max(...Object.keys(f.points).map((k) => (last.points[k] ? Math.hypot(f.points[k][0] - last.points[k][0], f.points[k][1] - last.points[k][1]) : 99))) : 99;
+    last = { key, points: f.points }; if (move > small.width * 0.012 || sharpness(small, f) < 0.25) { say('Hold still'); continue; }
+    const full = scaleCanvas(v, v.videoWidth, v.videoHeight, 2560); let o; try { o = await storeSheet(full, $('#scanClass').value, $('#replace').checked); } catch { stopCamera(); return; }
+    if (o.error === PROBLEM.noqr || o.error === PROBLEM.corners) continue;
+    locked = key; last = null; beep(!o.error && !o.dup && !o.unknown); logScan(o, 'Sheet'); say(o.error || (o.dup ? `${o.name}: already scanned` : `${o.name}: ${o.text}. Next paper.`), o.error ? 'bad' : 'good');
+  }
+}
+async function importPhotos(files) {
+  const cid = $('#scanClass').value, rep = $('#replace').checked; let ok = 0;
+  for (const [i, f] of files.entries()) {
+    const m = $('#camMsg'); if (m) m.textContent = `Reading photo ${i + 1} of ${files.length}`;
+    try { const b = await createImageBitmap(f, { imageOrientation: 'from-image' }); let o = await storeSheet(scaleCanvas(b, b.width, b.height, 2600), cid, rep); if (o.error === PROBLEM.noqr) o = await storeSheet(scaleCanvas(b, b.width, b.height, 1500), cid, rep); b.close(); if (!o.error) ok++; logScan(o, f.name); } catch { logScan({ error: 'This photo could not be opened' }, f.name); }
+    await new Promise((r) => setTimeout(r));
+  }
+  const m = $('#camMsg'); if (m) m.textContent = `${ok} of ${plural(files.length, 'photo')} read.`;
+}
+
+/* ---------- Reading handwriting in the background ---------- */
+let busy = false, redrawAt = 0;
+async function runQueue() {
+  if (busy || !hasReader || readerError) return; busy = true;
+  try {
+    for (let job; (job = nextJob());) {
+      const [scan, line] = job, r = await readImage(line.image); line.text = r.text; line.conf = r.conf;
+      if (S.scans.get(scan.id) === scan) await put('scans', scan);
+      if (route[0] === 'quiz' && ['check', 'scores'].includes(route[2]) && Date.now() - redrawAt > 1500 && !document.activeElement?.matches('select,input')) { redrawAt = Date.now(); render(true); }
+    }
+  } catch (e) { readerError = e.message; }
+  busy = false; if (route[0] === 'quiz' && ['check', 'scores', 'paper'].includes(route[2]) && !document.activeElement?.matches('select,input')) render(true);
+}
+function nextJob() { for (const s of S.scans.values()) for (const a of Object.values(s.answers)) if (a.lines && a.override === undefined) for (const l of a.lines) if (!l.blank && l.text === null) return [s, l]; return null; }
+
+/* ---------- The teacher's own Google Drive ---------- */
+let driving = false, driveError = '';
+const unsaved = () => [...S.scans.values()].filter((s) => s.photo && !s.drive?.at);
+function driveLine() {
+  const n = unsaved().length, box = (t, bad) => `<div class="note ${bad ? 'bad' : ''}" id="drive">${t}</div>`;
+  if (!driveSet() || ![...S.scans.values()].some((s) => s.photo)) return '<div id="drive"></div>';
+  if (!n) return box('All scanned papers are in your Google Drive.');
+  const here = `${plural(n, 'paper')} ${n === 1 ? 'is' : 'are'} only on this phone.`;
+  if (!navigator.onLine) return box(`${here} Connect to the internet to save to your Google Drive.`);
+  if (driveError) return box(`${esc(driveError)} ${here} <button class="link" data-act="driveIn">Try again</button>`, true);
+  return driveOn() ? box(`Saving to your Google Drive. ${plural(n, 'paper')} left.`) : box(`${here} <button class="link" data-act="driveIn">Save to my Google Drive</button>`);
+}
+const showDrive = () => { const d = $('#drive'); if (d) d.outerHTML = driveLine(); };
+async function runDrive() {
+  if (driving || !driveSet() || !driveOn() || !navigator.onLine) return showDrive(); driving = true; driveError = '';
+  try {
+    for (let s; (s = unsaved()[0]);) {
+      showDrive(); const at = s.id, photo = await getPhoto(at), q = S.quizzes.get(s.quizId), title = q?.title || 'Untitled quiz';
+      if (!photo) { s.photo = false; await put('scans', s); continue; }
+      const id = await savePaper({ id: s.drive?.id, tag: at, name: `${studentName(s.classId, s.no)} - page ${s.page}.jpg`, folderTag: `f:${s.quizId}:${s.classId}`, folderName: S.classes.has(s.classId) ? `${title} - ${S.classes.get(s.classId).name}` : title, blob: photo.blob });
+      if (S.scans.get(s.id) === s) { s.drive = { id, at: s.id === at ? Date.now() : 0 }; await put('scans', s); } // given to a student meanwhile: save again under the right name
+    }
+  } catch (e) { driveError = e.signIn ? '' : navigator.onLine ? (e instanceof TypeError ? 'Google Drive could not be reached.' : e.message) : ''; }
+  driving = false; showDrive();
+}
+
+/* ---------- markAhan+ class lists ---------- */
+async function loadClasses(code, pin) {
+  let j; try { j = await (await fetch(CONFIG.portal + '?cm_action=code', { method: 'POST', body: JSON.stringify({ c: code, pin }) })).json(); } catch { throw new Error('markAhan+ could not be reached. Check the internet connection and try again.'); }
+  if (!j.ok) throw new Error(j.error || 'markAhan+ did not accept the code.');
+  if (j.kind !== 'cm') throw new Error('That is not a Class Monitoring app code. Make one in markAhan+ under Class Monitoring.');
+  let added = 0, full = 0; const list = JSON.parse(j.embed).classes || []; // only class names, subjects and student names are kept
+  for (const x of list) {
+    const c = [...S.classes.values()].find((k) => same(k.name, x.section) && same(k.subject, x.subject)) || { id: newId(4, S.classes), name: x.section, subject: x.subject, boys: [], girls: [] };
+    const names = x.students.map((s) => ({ name: `${s.last}, ${s.first}`, sex: s.sex }));
+    for (const p of pair(names, students(c))) if (p.none) { const l = p.s.sex === 'F' ? c.girls : c.boys; if (l.length < 40) { l.push(p.s.name); added++; } else full++; }
+    await save('classes', c);
+  }
+  return `${plural(list.length, 'class').replace('classs', 'classes')} loaded, ${plural(added, 'new student')}.${full ? ` ${full} did not fit, because the class record holds 40 boys and 40 girls.` : ''}`;
+}
+
+/* ---------- Excel class record ---------- */
+async function putInRecord(file) {
+  const q = curQuiz(), cid = scoresTab.cid, c = S.classes.get(cid), rec = { term: 1, comp: 'WW', no: 1, ...(q.record || {}) }, list = students(c);
+  const scores = rowsFor(q, cid).filter((s) => done(s) && list.some((x) => x.no === s.no)).map((s) => ({ name: s.name, sex: s.sex, score: s.r.score }));
+  const r = await fillRecord(file, { term: rec.term, comp: rec.comp, no: rec.no, hps: totalPoints(q), scores }), { section = '', subject = '', grade = '' } = r.info, lines = [];
+  if (section && !same(c.name, section) && !same(c.name, (grade.match(/\d+/) || [''])[0] + section)) lines.push(`Check the file: it is for ${section}, but this class is ${c.name}.`);
+  if (subject && c.subject && !same(subject, c.subject)) lines.push(`Check the file: its subject is ${subject}, but this class is ${c.subject}.`);
+  lines.push(`${plural(r.written, 'score')} will go in Term ${rec.term}, column ${r.col}.`); if (r.already) lines.push(`${plural(r.already, 'score')} already there.`);
+  if (r.problems.length) lines.push('', 'Not written:', ...r.problems);
+  if (!r.file) return ask('Nothing to add', lines.filter((l) => !/^0 scores will/.test(l)).join('\n'), 'OK');
+  if (!await ask('Save the class record?', lines.join('\n') + '\n\nYour original file is not changed. Open the new file in Excel and save it before you upload it to markAhan+, so the grades are computed.', 'Save file')) return;
+  saveFile(r.file, file.name.replace(/(\.xls[xm])?$/i, (e) => ` (scores added)${e || '.xlsm'}`)); await setKV('filled:' + q.id + ':' + cid, { at: Date.now(), n: r.written }); render(true);
+}
+
+/* ---------- Actions ---------- */
+const curQuiz = () => S.quizzes.get(route[1]);
+const setMark = (scan, i, m) => { scan.answers[i].override = m; return save('scans', scan); };
+const acts = {
+  async newQuiz() { const q = { id: newId(5, S.quizzes), title: '', made: Date.now(), sections: [{ type: 'mc', choices: 4, points: 1, items: Array.from({ length: 10 }, () => ({ key: '' })) }] }; await save('quizzes', q); location.hash = `#/quiz/${q.id}/key`; },
+  async copyQuiz() { const q = structuredClone(curQuiz()); q.id = newId(5, S.quizzes); q.title = (q.title || 'Untitled quiz') + ' (copy)'; q.made = Date.now(); await save('quizzes', q); location.hash = `#/quiz/${q.id}/key`; },
+  async delQuiz() { const q = curQuiz(), sc = scansOf(q.id); if (!await ask('Delete this quiz?', `This removes the quiz and ${plural(sc.length, 'scanned page')} from this device. It cannot be undone.`, 'Delete quiz')) return; for (const s of sc) await dropScan(s.id); await drop('quizzes', q.id); location.hash = '#/'; },
+  async addSection(b) { const q = curQuiz(), t = b.dataset.t; q.sections.push({ type: t, choices: t === 'tf' ? 2 : 4, points: t === 'sentence' ? 2 : 1, items: Array.from({ length: isWritten(t) ? 5 : 10 }, () => ({ key: '' })) }); await save('quizzes', q); render(true); },
+  async delSection(b) { const q = curQuiz(), i = +b.closest('.sec').dataset.si; if (q.sections[i].items.some((x) => x.key) && !await ask('Remove these items?', 'Their answers will be removed too.', 'Remove')) return; q.sections.splice(i, 1); await save('quizzes', q); render(true); },
+  async setKey(b) { const q = curQuiz(), it = q.sections[b.closest('.sec').dataset.si].items[b.closest('li').dataset.ii]; it.key = it.key === b.dataset.l ? '' : b.dataset.l; for (const x of b.parentElement.querySelectorAll('.bub')) x.setAttribute('aria-pressed', x.dataset.l === it.key); await save('quizzes', q); },
+  pdf() { const q = curQuiz(), cls = S.classes.get(printOpt.classId), o = { classId: printOpt.classId, className: cls?.name || '' }; const list = printOpt.kind === 'each' ? students(cls) : [null]; if (!list.length) return toast('This class has no students yet.', true); saveFile(toPDF(list.flatMap((student) => buildPages(q, { ...o, student }))), `${safeName(q.title)}${cls ? ' - ' + safeName(cls.name) : ''}.pdf`); },
+  camera: startCamera,
+  async mark(b) { const box = b.closest('[data-scan]'), scan = S.scans.get(box.dataset.scan), i = +b.closest('[data-i]').dataset.i; await setMark(scan, i, +b.dataset.m); render(true); },
+  async acceptAll(b) { const i = +b.closest('[data-i]').dataset.i, g = toCheck(curQuiz()).groups.find((x) => x[0].item.i === i) || []; for (const x of g) if (x.v.suggest !== undefined) await setMark(x.scan, i, x.v.suggest); render(true); },
+  async delScan(b) { if (!await ask('Delete this scan?', 'You can scan the paper again later.', 'Delete')) return; await dropScan(b.closest('[data-scan]').dataset.scan); render(true); },
+  async delPaper() { const [, q, , c, n] = route; if (!await ask('Delete this paper?', 'The scan and the marks you gave are removed. You can scan it again.', 'Delete')) return; for (const s of scansOf(q, c)) if (s.no === +n) await dropScan(s.id); location.hash = `#/quiz/${q}/scores`; },
+  csv() { const q = curQuiz(), items = flatten(q), cell = (v) => { v = String(v ?? ''); if (/^[=+\-@\t]/.test(v) && isNaN(v)) v = "'" + v; return /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; }; const lines = [['No.', 'Student', 'Score', 'Out of', 'Status', ...items.map((i) => 'Item ' + i.n)], ...rowsFor(q, scoresTab.cid).map((s) => [s.no, s.name, done(s) ? s.r.score : '', totalPoints(q), !s.r ? 'No paper' : done(s) ? 'Done' : 'To check', ...items.map((i) => (s.r ? s.r.detail[i.i].v.shown : ''))])]; saveFile(new Blob(['\ufeff' + lines.map((l) => l.map(cell).join(',')).join('\r\n')], { type: 'text/csv' }), `${safeName(q.title)} scores.csv`); },
+  driveIn() { if (driveOn()) return runDrive(); if (!navigator.onLine) return toast('Connect to the internet first.', true); signIn(location.hash || '#/'); },
+  driveOut() { driveOff(); render(true); },
+  async loadClasses(b) { const code = $('#pCode').value.trim(), pin = $('#pPin').value.trim(); if (code.replace(/[^a-z0-9]/gi, '').length !== 8 || !/^\d{4}$/.test(pin)) return toast('Enter the 8-character app code and the 4-digit PIN.', true); b.disabled = true; b.textContent = 'Loading'; try { toast(await loadClasses(code, pin)); render(true); } finally { b.disabled = false; b.textContent = 'Load classes'; } },
+  async papers() { const q = curQuiz(), cid = scoresTab.cid, list = scansOf(q.id, cid).filter((s) => s.photo).sort((a, b) => a.no - b.no || a.page - b.page), pages = []; for (const s of list) { const p = await getPhoto(s.id); if (p) pages.push({ ...p, label: `${studentName(cid, s.no)}   page ${s.page}` }); } if (!pages.length) return toast('No paper photos are kept for these scans.', true); saveFile(papersPDF(pages), `${safeName(q.title)}${S.classes.has(cid) ? ' - ' + safeName(S.classes.get(cid).name) : ''} papers.pdf`, true); },
+  async newClass() { const c = { id: newId(4, S.classes), name: 'New class', subject: '', boys: [], girls: [] }; await save('classes', c); location.hash = '#/class/' + c.id; },
+  async delClass() { const c = S.classes.get(route[1]); if (!await ask('Delete this class?', 'The student list is removed. Scanned papers stay, but show numbers instead of names.', 'Delete class')) return; await drop('classes', c.id); location.hash = '#/classes'; },
+  async getReader(b) { const p = $('#dl'); b.disabled = true; p.hidden = false; try { await downloadReader((v) => { p.value = v; }); hasReader = await readerReady(); readerError = ''; toast('Handwriting reader is ready.'); render(true); runQueue(); } catch (e) { b.disabled = false; p.hidden = true; toast(e.message || 'Download failed. Try again on Wi-Fi.', true); } },
+  retryReader() { readerError = ''; render(true); runQueue(); },
+  backup() { const o = { app: 'markahan-scan', v: 1, quizzes: [...S.quizzes.values()], classes: [...S.classes.values()], scans: [...S.scans.values()] }; saveFile(new Blob([JSON.stringify(o)], { type: 'application/json' }), `markahan-scan-backup-${new Date().toISOString().slice(0, 10)}.json`); },
+};
+const clampInt = (v, a, b) => Math.max(a, Math.min(b, Math.round(+v) || a));
+const inputs = {
+  title: (e, q) => { q.title = e.value; $('.top h1').textContent = e.value || 'Untitled quiz'; return save('quizzes', q); },
+  answer: (e, q) => { q.sections[e.closest('.sec').dataset.si].items[e.closest('li').dataset.ii].key = e.value; return save('quizzes', q); },
+  points: (e, q) => { q.sections[e.closest('.sec').dataset.si].points = clampInt(e.value, 1, 50); return save('quizzes', q); },
+};
+const names = (v) => { const l = v.split(/\r?\n/).map((s) => s.replace(/\t+/g, ' ').trim()); while (l.length && !l[l.length - 1]) l.pop(); return l; };
+const record = (k, num) => async (e, q) => { q.record = { term: 1, comp: 'WW', no: 1, ...(q.record || {}), [k]: num ? +e.value : e.value, ...(k === 'comp' ? { no: 1 } : {}) }; await save('quizzes', q); render(true); };
+const changes = {
+  async count(e, q) { const s = q.sections[e.closest('.sec').dataset.si], n = clampInt(e.value, 1, 100); while (s.items.length < n) s.items.push({ key: '' }); s.items.length = n; await save('quizzes', q); render(true); },
+  async choices(e, q) { const s = q.sections[e.closest('.sec').dataset.si]; s.choices = +e.value; for (const it of s.items) if (it.key && 'ABCDE'.indexOf(it.key) >= s.choices) it.key = ''; await save('quizzes', q); render(true); },
+  points(e) { e.value = clampInt(e.value, 1, 50); },
+  pClass(e) { printOpt.classId = e.value; if (e.value !== '0') printOpt.kind = 'each'; render(true); }, pKind(e) { printOpt.kind = e.value; render(true); },
+  scanClass: (e, q) => setKV('scanClass:' + q.id, e.value), sClass(e) { scoresTab.cid = e.value; render(true); },
+  async assign(e, q) { const s = S.scans.get(e.closest('[data-scan]').dataset.scan), no = +e.value; if (!no) return; const id = scanId(q.id, s.classId, no, s.page); if (S.scans.has(id)) { e.value = ''; return toast(`${studentName(s.classId, no)} already has this page scanned.`, true); } await moveScan(s, id, no); if (s.drive) { s.drive.at = 0; await save('scans', s); } render(true); runDrive(); },
+  rTerm: record('term', true), rComp: record('comp'), rNo: record('no', true),
+  async cName(e) { const c = S.classes.get(route[1]); c.name = e.value.trim() || 'New class'; await save('classes', c); $('.top h1').textContent = c.name; }, async cSubject(e) { const c = S.classes.get(route[1]); c.subject = e.value.trim(); await save('classes', c); },
+  async boys(e) { await roster(e, 'boys'); }, async girls(e) { await roster(e, 'girls'); },
+};
+async function roster(e, k) { const c = S.classes.get(route[1]), l = names(e.value); if (l.length > 40) toast('Only the first 40 names fit the class record.', true); c[k] = l.slice(0, 40); await save('classes', c); }
+
+document.addEventListener('click', (e) => { const b = e.target.closest('[data-act]'); if (b && !b.disabled) Promise.resolve(acts[b.dataset.act](b)).catch((x) => { console.error(x); toast(x.message || 'Something went wrong.', true); }); });
+document.addEventListener('input', (e) => { const h = inputs[e.target.dataset?.in]; if (h) h(e.target, curQuiz()); });
+document.addEventListener('change', async (e) => {
+  const t = e.target;
+  if (t.id === 'photos') { stopCamera(); const f = [...t.files]; t.value = ''; await importPhotos(f); return; }
+  if (t.id === 'record') { const f = t.files[0]; t.value = ''; if (f) await putInRecord(f).catch((x) => { console.error(x); toast(x.message, true); }); return; }
+  if (t.id === 'restore') { try { const o = JSON.parse(await t.files[0].text()); if (o.app !== 'markahan-scan') throw 0; if (await ask('Restore this backup?', `It adds ${plural(o.quizzes.length, 'quiz').replace('quizs', 'quizzes')}, ${plural(o.classes.length, 'class').replace('classs', 'classes')} and ${plural(o.scans.length, 'scan')}. Items with the same ID are replaced by the backup.`, 'Restore')) { for (const k of ['quizzes', 'classes', 'scans']) for (const x of o[k]) await save(k, x); toast('Backup restored.'); runQueue(); } } catch { toast('That file is not a markAhan Scan backup.', true); } t.value = ''; return; }
+  const h = changes[t.dataset?.in]; if (h) h(t, curQuiz());
+});
+addEventListener('hashchange', () => render()); addEventListener('online', () => runDrive()); addEventListener('offline', showDrive); document.addEventListener('visibilitychange', () => { if (document.hidden) stopCamera(); });
+
+const signed = finishSignIn(); await openStore(); hasReader = await readerReady().catch(() => false); render(); runQueue(); runDrive(); if (signed) toast(signed.error || 'Google Drive is connected.', !!signed.error);
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+export { storeSheet, runDrive, S };
