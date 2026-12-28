@@ -1,7 +1,7 @@
 // Finds a sheet in a photo and reads it. First it looks for the six black squares and reads the
 // code from the straightened page, which works for small, tilted and slightly blurry sheets. If that
 // fails, the QR code gives a first guess of where the page is and the squares pin it down.
-import { PAGE, MARK, MARKERS, QR, ID_ROWS, decodeQR } from './layout.js';
+import { geo, decodeQR } from './layout.js';
 
 export function solveH(pairs) { // least-squares homography, page mm -> pixels
   const A = Array.from({ length: 8 }, () => new Float64Array(9));
@@ -90,33 +90,45 @@ function findQR(img, sizes) {
   }
   return null;
 }
-function pageMap(found) { // two halves, so a page bent across the middle still lines up
+function pageMap(found, { markers: MARKERS, h }) { // two halves, so a page bent across the middle still lines up
   const at = (...ks) => solveH(ks.map((k) => [MARKERS[k], [found[k].x, found[k].y]]));
   const full = at('tl', 'tr', 'bl', 'br'), mids = found.ml && found.mr, up = mids && at('tl', 'tr', 'ml', 'mr'), low = mids && at('ml', 'mr', 'bl', 'br');
-  return mids && up && low ? (X, Y) => (Y < 148.5 ? up(X, Y) : low(X, Y)) : full;
+  return mids && up && low ? (X, Y) => (Y < h / 2 ? up(X, Y) : low(X, Y)) : full;
 }
-const result = (meta, map, found) => ({ meta, map, points: Object.fromEntries(Object.entries(found).map(([k, o]) => [k, [o.x, o.y]])) });
+const result = (meta, map, found, geo) => ({ meta, map, geo, points: Object.fromEntries(Object.entries(found).map(([k, o]) => [k, [o.x, o.y]])) });
+
+// A shaded circle can look like a corner square from afar. A real one is dark out to its corners and has clear paper around it.
+const RING = [[1, 1], [1, 0], [1, -1], [0, -1], [-1, -1], [-1, 0], [-1, 1], [0, 1]];
+function areSquares(at, map, G) {
+  return Object.values(G.markers).every(([X, Y]) => {
+    const spot = (r) => RING.map(([a, b]) => at(...map(X + a * r * G.M, Y + b * r * G.M))), inn = spot(0.36), out = spot(0.76), mean = (l) => l.reduce((a, b) => a + b, 0) / l.length, i = mean(inn), o = mean(out);
+    return i < o * 0.8 && Math.max(...inn) < (i + o) / 2 && Math.min(...out) > (i + o) / 2 - (o - i) * 0.2;
+  });
+}
+const roughGeo = (t, ratio) => { const g = geo(t + 'B', 100); return geo(t + 'B', ratio * (g.w - 6 - g.M) + 6 + g.M); };
 
 // All ways four similar dark squares can be the page corners, with two more halfway along the long sides.
-function pagesFrom(blobs, short) {
+function pagesFrom(blobs, short, sw, sh) {
   const c = blobs.filter((b) => b.n > (short * 0.008) ** 2 && b.n < (short * 0.07) ** 2).sort((a, b) => b.n - a.n).slice(0, 26), out = [], dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
-  const mid = (a, b, skip) => { const x = (a.x + b.x) / 2, y = (a.y + b.y) / 2, tol = dist(a, b) * 0.1; let best = null, bd = tol; for (const o of c) { if (skip.includes(o) || o.n < a.n * 0.33 || o.n > a.n * 3) continue; const d = Math.hypot(o.x - x, o.y - y); if (d < bd) { bd = d; best = o; } } return best && [best, bd / tol]; };
+  const mid = (a, b, skip) => { const x = (a.x + b.x) / 2, y = (a.y + b.y) / 2, tol = dist(a, b) * 0.1; let best = null, bd = tol; for (const o of c) { if (skip.includes(o) || o.n < Math.min(a.n, b.n) * 0.55 || o.n > Math.max(a.n, b.n) * 1.8) continue; const d = Math.hypot(o.x - x, o.y - y); if (d < bd) { bd = d; best = o; } } return best && [best, bd / tol]; };
+  const extra = (a, b, skip) => { const len = dist(a, b), ux = (b.x - a.x) / len, uy = (b.y - a.y) / len; return c.some((o) => { if (skip.includes(o) || o.n < Math.min(a.n, b.n) * 0.7 || o.n > Math.max(a.n, b.n) * 1.5) return false; const t = ((o.x - a.x) * ux + (o.y - a.y) * uy) / len; return t > 0.04 && t < 0.96 && Math.abs((o.x - a.x) * uy - (o.y - a.y) * ux) < len * 0.03; }); }; // another square on the line between two corners
   for (let i = 0; i < c.length; i++) for (let j = i + 1; j < c.length && c[i].n < c[j].n * 3.2; j++) for (let k = j + 1; k < c.length && c[i].n < c[k].n * 3.2; k++) for (let l = k + 1; l < c.length && c[i].n < c[l].n * 3.2; l++) {
     const q = [c[i], c[j], c[k], c[l]], cx = (q[0].x + q[1].x + q[2].x + q[3].x) / 4, cy = (q[0].y + q[1].y + q[2].y + q[3].y) / 4;
     q.sort((a, b) => Math.atan2(a.y - cy, a.x - cx) - Math.atan2(b.y - cy, b.x - cx)); // clockwise on screen
-    const s = q.map((a, n) => dist(a, q[(n + 1) % 4])); if (Math.min(...s) < short * 0.2) continue;
+    const s = q.map((a, n) => dist(a, q[(n + 1) % 4])); if (Math.min(...s) < short * 0.12) continue;
     if (!q.every((a, n) => { const b = q[(n + 1) % 4], d = q[(n + 2) % 4]; return (b.x - a.x) * (d.y - b.y) - (b.y - a.y) * (d.x - b.x) > 0; })) continue;
     for (const t of [0, 1]) {
-      const [tl, tr, br, bl] = [0, 1, 2, 3].map((n) => q[(n + t) % 4]), ratio = (dist(tl, bl) + dist(tr, br)) / (dist(tl, tr) + dist(bl, br)); if (ratio < 0.85 || ratio > 2.6) continue; // 1.47 seen straight on
+      const [tl, tr, br, bl] = [0, 1, 2, 3].map((n) => q[(n + t) % 4]), ratio = (dist(tl, bl) + dist(tr, br)) / (dist(tl, tr) + dist(bl, br)); if (ratio < 0.18 || ratio > 4) continue; // forms can be wide or tall
       const L = mid(tl, bl, q), M = L && mid(tr, br, [...q, L[0]]); if (!M) continue;
-      out.push({ bad: L[1] + M[1] + Math.abs(Math.log(ratio / 1.47)), size: dist(tl, tr), found: { tl, tr, bl, br, ml: L[0], mr: M[0] } });
+      if (extra(tl, bl, [...q, L[0]]) || extra(tr, br, [...q, M[0]]) || (extra(tl, tr, q) && extra(bl, br, q))) continue; // corners of two copies on an uncut paper
+      out.push({ bad: L[1] + M[1] + Math.log(c[i].n / Math.min(...q.map((b) => b.n))) * 0.5, ratio, size: Math.max(...['x', 'y'].map((a) => (Math.max(...q.map((p) => p[a])) - Math.min(...q.map((p) => p[a]))) / (a === 'x' ? sw : sh))), found: { tl, tr, bl, br, ml: L[0], mr: M[0] } });
     }
   }
-  return out.sort((a, b) => a.bad - b.bad).slice(0, 4);
+  return out.sort((a, b) => a.bad - b.bad).slice(0, 60);
 }
 const FINDER = (r, c) => (Math.max(Math.abs(r - 3), Math.abs(c - 3)) === 2 ? 0 : 1);
-function readCode(map, at) { // samples the code square by square, since the page position is already known
-  for (const n of [25, 21, 29]) {
+function readCode(map, at, QR) { // samples the code square by square, since the page position is already known
+  for (const n of [25]) {
     const m = QR.size / n, spot = (r, c, dx, dy) => { let v = 0; for (const [a, b] of [[0, 0], [0.18, 0], [-0.18, 0], [0, 0.18], [0, -0.18]]) v += at(...map(QR.x + (c + 0.5 + a + dx) * m, QR.y + (r + 0.5 + b + dy) * m)); return v / 5; };
     const fit = (dx, dy) => { let a = 0, b = 0, aa = 0, bb = 0, ab = 0, k = 0; for (const [R, C] of [[0, 0], [0, n - 7], [n - 7, 0]]) for (let r = 0; r < 7; r++) for (let c = 0; c < 7; c++) { const v = -spot(R + r, C + c, dx, dy), w = FINDER(r, c); a += v; b += w; aa += v * v; bb += w * w; ab += v * w; k++; } const d = (aa - a * a / k) * (bb - b * b / k); return d > 0 ? (ab - a * b / k) / Math.sqrt(d) : 0; };
     let best = [fit(0, 0), 0, 0]; 
@@ -136,22 +148,40 @@ function readCode(map, at) { // samples the code square by square, since the pag
   return null;
 }
 // Pages seen in a small copy of the picture, best first.
-export function findPages(sm) { const short = Math.min(sm.width, sm.height); return pagesFrom(darkBlobs(toGray(sm), short * 0.12), short); }
+export function findPages(sm) {
+  const short = Math.min(sm.width, sm.height), gray = toGray(sm), at = sampler(gray), out = [];
+  for (const p of pagesFrom(darkBlobs(gray, short * 0.12), short, sm.width, sm.height)) {
+    p.types = ['W', 'H'].filter((t) => { const G = roughGeo(t, p.ratio), map = pageMap(p.found, G); return map && areSquares(at, map, G); });
+    if (p.types.length && out.push(p) === 5) break;
+  }
+  return out;
+}
+// The usual QR reader, but only on the corner where the code is printed. Helps when the page is curved.
+function cornerQR(img, map, QR) {
+  const a = QR.size * 0.35, b = QR.size * 1.35, p = [[-a, -a], [b, -a], [-a, b], [b, b]].map(([x, y]) => map(QR.x + x, QR.y + y)), xs = p.map((q) => q[0]), ys = p.map((q) => q[1]);
+  const x0 = Math.max(0, Math.floor(Math.min(...xs))), y0 = Math.max(0, Math.floor(Math.min(...ys))), w = Math.min(img.width, Math.ceil(Math.max(...xs))) - x0, h = Math.min(img.height, Math.ceil(Math.max(...ys))) - y0; if (!(w > 40 && h > 40) || w * h > 1e6) return null;
+  const d = new Uint8ClampedArray(w * h * 4); for (let y = 0; y < h; y++) d.set(img.data.subarray(((y + y0) * img.width + x0) * 4, ((y + y0) * img.width + x0 + w) * 4), y * w * 4);
+  const q = findQR({ data: d, width: w, height: h }, [w > h ? w : h, 160]); return q && decodeQR(q.data);
+}
 // Reads which quiz a page belongs to from the full picture, k times larger than the small copy.
-export function readPages(img, pages, k) {
-  const at = sampler(toGray(img)), short = Math.min(img.width, img.height) / k; let seen = null;
+// forms: the sizes of sheets this device has printed, as [variant, height]. They help when the code is blurry.
+export function readPages(img, pages, k, forms = []) {
+  const at = sampler(toGray(img)); let seen = null;
   for (const p of pages) {
     const big = Object.fromEntries(Object.entries(p.found).map(([n, o]) => [n, { x: o.x * k, y: o.y * k, n: o.n }])), turned = { tl: big.br, tr: big.bl, bl: big.tr, br: big.tl, ml: big.mr, mr: big.ml };
-    for (const found of [big, turned]) { const map = pageMap(found); if (!map) continue; const meta = readCode(map, at); if (meta) return result(meta, map, found); }
-    seen ||= { error: 'code', wide: p.size / short, points: Object.fromEntries(Object.entries(big).map(([n, o]) => [n, [o.x, o.y]])) };
+    const off = (g) => Math.abs(Math.log(p.ratio / ((g.h - 6 - g.M) / (g.w - 6 - g.M)))), near = forms.filter(([v]) => p.types.includes(v[0])).map(([v, h]) => geo(v, h)).filter((g) => off(g) < 0.35).sort((a, b) => off(a) - off(b)).slice(0, 5);
+    const rough = p.types.map((t) => roughGeo(t, p.ratio));
+    const settle = (meta, found) => { if (meta.old) return { error: 'old' }; const G = geo(meta.v, meta.h), map = pageMap(found, G); return map && areSquares(at, map, G) && result(meta, map, found, G); }; // the code says exactly how tall the form is
+    for (const [read, list] of [[(m, g) => readCode(m, at, g.qr), near], [(m, g) => cornerQR(img, m, g.qr), rough]]) for (const G of list) for (const found of [big, turned]) { const map = pageMap(found, G), meta = map && read(map, G), r = meta && settle(meta, found); if (r) return r; }
+    seen ||= { error: 'code', wide: p.size, points: Object.fromEntries(Object.entries(big).map(([n, o]) => [n, [o.x, o.y]])) };
   }
   return seen;
 }
-export function locateMarks(img) {
-  const k = Math.max(1, Math.max(img.width, img.height) / 1280), pages = findPages(k === 1 ? img : shrink(img, k)); return pages.length ? readPages(img, pages, k) : null;
+export function locateMarks(img, forms) {
+  const k = Math.max(1, Math.max(img.width, img.height) / 1280), pages = findPages(k === 1 ? img : shrink(img, k)); return pages.length ? readPages(img, pages, k, forms) : null;
 }
-export function locate(img, sizes = [1500, 1000, 760, 2600, 1250]) {
-  const quick = locateMarks(img); if (quick?.map) return quick;
+export function locate(img, forms = [], sizes = [1500, 1000, 760, 2600, 1250]) {
+  const quick = locateMarks(img, forms); if (quick?.map || quick?.error === 'old') return quick;
   const f = sizes.length ? locateQR(img, sizes) : { error: 'noqr' };
   return f.error === 'noqr' && quick ? quick : f;
 }
@@ -159,7 +189,8 @@ export function locateQR(img, sizes) {
   const qr = findQR(img, sizes);
   if (!qr) return { error: 'noqr' };
   const meta = decodeQR(qr.data);
-  if (!meta) return { error: 'otherqr' };
+  if (!meta) return { error: 'otherqr' }; if (meta.old) return { error: 'old' };
+  const G = geo(meta.v, meta.h), MARKERS = G.markers, QR = G.qr, MARK = G.M;
   const L = qr.location, P = (p) => [p.x, p.y], q = QR.size;
   const base = [[[QR.x, QR.y], P(L.topLeftCorner)], [[QR.x + q, QR.y], P(L.topRightCorner)], [[QR.x, QR.y + q], P(L.bottomLeftCorner)], [[QR.x + q, QR.y + q], P(L.bottomRightCorner)]];
   const gray = toGray(img);
@@ -168,7 +199,7 @@ export function locateQR(img, sizes) {
   const found = {}, pairs = [...base];
   let H = solveH(pairs); if (!H) return { error: 'geometry' };
   // Nearest square first; every hit makes the next guess better.
-  for (const [k, tol] of [['tr', 8], ['tl', 26], ['mr', 26], ['br', 26], ['ml', 22], ['bl', 22]]) {
+  for (const [k, tol] of [['tr', 8], ['tl', 26], ...(G.h > 120 ? [['mr', 26], ['br', 26], ['ml', 22], ['bl', 22]] : [['mr', 14], ['br', 14], ['ml', 14], ['bl', 14]])]) {
     const [X, Y] = MARKERS[k], [px, py] = H(X, Y), a = H(X - 4, Y), b = H(X + 4, Y), c = H(X, Y - 4), d = H(X, Y + 4);
     const area = Math.abs((b[0] - a[0]) * (d[1] - c[1]) - (b[1] - a[1]) * (d[0] - c[0])), mm = Math.sqrt(area) / MARK;
     let best = null, bd = tol * mm;
@@ -183,7 +214,7 @@ export function locateQR(img, sizes) {
     H = solveH(m.length >= 4 && found.tl && found.tr && (found.bl || found.ml) && (found.br || found.mr) ? m : pairs) || H;
   }
   if (!found.tl || !found.tr || !found.bl || !found.br) return { error: 'corners', meta };
-  const map = pageMap(found); return map ? result(meta, map, found) : { error: 'geometry', meta };
+  const map = pageMap(found, G); return !map ? { error: 'geometry', meta } : areSquares(sampler(gray), map, G) ? result(meta, map, found, G) : { error: 'corners', meta };
 }
 
 const sampler = ({ g, w, h }) => (x, y) => {
@@ -252,16 +283,16 @@ export function readSheet(img, found, fields, hasId) {
     else answers[f.item.i] = { lines: f.lines.map((l) => { const b = readBox(l, map, at); return { blank: b.blank, image: b.image, text: null, conf: null }; }) };
   }
   let no = found.meta.no;
-  if (hasId && !no) { const [t, o] = ID_ROWS.map((r) => readRow(r, map, at)); no = t.pick >= 0 && o.pick >= 0 && !t.flag && !o.flag ? t.pick * 10 + o.pick : 0; }
+  if (hasId && !no) { const d = found.geo.idRows.map((r) => readRow(r, map, at)); no = d.every((x) => x.pick >= 0 && !x.flag) ? d.reduce((n, x) => n * 10 + x.pick, 0) : 0; }
   return { no, answers };
 }
 
 // A page that is not lying flat bows in the middle, where there are no black squares. The printed
 // circles show by how much: this shifts the middle until the circles line up. fit is how well they do.
 export function unbend(img, found, fields, hasId) {
-  const at = sampler(toGray(img)), { map } = found, all = fields.flatMap((f) => (f.kind === 'bubbles' ? f.bubbles : [])).concat(hasId ? ID_ROWS.flat() : []); if (!all.length) return { ...found, fit: 1 };
+  const at = sampler(toGray(img)), { map, geo: G } = found, all = fields.flatMap((f) => (f.kind === 'bubbles' ? f.bubbles : [])).concat(hasId ? G.idRows.flat() : []); if (!all.length) return { ...found, fit: 1 };
   const step = Math.max(1, Math.floor(all.length / 160)), use = all.filter((_, i) => i % step === 0), dirs = Array.from({ length: 12 }, (_, i) => [Math.cos(i * Math.PI / 6), Math.sin(i * Math.PI / 6)]);
-  const bow = (X) => Math.sin(Math.PI * Math.min(1, Math.max(0, (X - 13) / 184))), shift = (a, b) => (X, Y) => map(X, Y + (a + b * (Y - 148.5) / 135) * bow(X));
+  const bow = (X) => Math.sin(Math.PI * Math.min(1, Math.max(0, (X - G.markers.tl[0]) / (G.w - 2 * G.markers.tl[0])))), shift = (a, b) => (X, Y) => map(X, Y + (a + b * (Y - G.h / 2) / (G.h / 2)) * bow(X));
   const score = (m) => { let good = 0; for (const c of use) { let on = 0, off = 0; for (const [x, y] of dirs) { on += at(...m(c.x + x * 2.3, c.y + y * 2.3)); off += at(...m(c.x + x * 3.15, c.y + y * 3.15)); } good += Math.max(-0.1, Math.min(0.25, (off - on) / Math.max(off, 1))); } return good / use.length; };
   const flat = score(map); let best = [flat, 0, 0];
   for (let a = -7; a <= 7.01; a += 0.5) for (const b of [0, -1.5, 1.5]) { const s = score(shift(a, b)); if (s > best[0]) best = [s, a, b]; }
@@ -274,17 +305,17 @@ export function unbend(img, found, fields, hasId) {
 export function sharpness(img, found) {
   const at = sampler(toGray(img)), v = [];
   for (const k of Object.keys(found.points)) {
-    const [X, Y] = MARKERS[k], row = []; for (let d = -7; d <= 7.01; d += 0.125) row.push((at(...found.map(X + d, Y - 1)) + at(...found.map(X + d, Y)) + at(...found.map(X + d, Y + 1))) / 3);
+    const [X, Y] = found.geo.markers[k], row = []; for (let d = -5.5; d <= 5.51; d += 0.125) row.push((at(...found.map(X + d, Y - 1)) + at(...found.map(X + d, Y)) + at(...found.map(X + d, Y + 1))) / 3);
     const span = Math.max(...row) - Math.min(...row); let peak = 0; for (let i = 4; i < row.length; i++) peak = Math.max(peak, Math.abs(row[i] - row[i - 4])); if (span > 25) v.push(peak / span);
   }
   return v.length ? v.reduce((a, b) => a + b, 0) / v.length : 0;
 }
-export const dotsPerMm = (found) => { const [a, b] = [found.points.tl, found.points.tr]; return Math.hypot(a[0] - b[0], a[1] - b[1]) / (MARKERS.tr[0] - MARKERS.tl[0]); };
+export const dotsPerMm = (found) => { const [a, b] = [found.points.tl, found.points.tr]; return Math.hypot(a[0] - b[0], a[1] - b[1]) / (found.geo.markers.tr[0] - found.geo.markers.tl[0]); };
 
 // The scanned page, straightened and evenly lit, as if it had been put through a scanner.
 export function flatten(img, found, w) { const o = flattenPixels(img, found, w), c = document.createElement('canvas'); c.width = o.width; c.height = o.height; c.getContext('2d').putImageData(o, 0, 0); return c; }
-export function flattenPixels(img, found, w = 1240) {
-  const h = Math.round(w * PAGE.h / PAGE.w), mm = PAGE.w / w, { data, width, height } = img;
+export function flattenPixels(img, found, w = found.geo.half ? 900 : 1240) {
+  const h = Math.round(w * found.geo.h / found.geo.w), mm = found.geo.w / w, { data, width, height } = img;
   const out = new ImageData(w, h), o = out.data, S = 8;
   for (let by = 0; by < h; by += S) for (let bx = 0; bx < w; bx += S) {
     const A = found.map(bx * mm, by * mm), B = found.map((bx + S) * mm, by * mm), C = found.map(bx * mm, (by + S) * mm), D = found.map((bx + S) * mm, (by + S) * mm);

@@ -37,3 +37,5 @@ table{width:100%;border-collapse:collapse;background:var(--card);border:1px soli
 dialog{border:0;border-radius:12px;padding:20px;max-width:min(92vw,420px)}dialog h2{margin:0}dialog::backdrop{background:rgba(16,24,43,.5)}@media(prefers-reduced-motion:reduce){*{transition:none!important}}
 
 #ask p{white-space:pre-line;max-height:50vh;overflow:auto}.btn.off{opacity:.45;pointer-events:none}
+
+a.btn{text-decoration:none}a.btn:not(.quiet){color:#fff}.steps{padding-left:22px}.steps li{margin:0 0 16px}.steps .btn{margin-top:8px}.more{margin:0 0 16px}.more summary{cursor:pointer;min-height:44px;padding:10px 0;font-weight:600}.sheets svg{max-width:100%;height:auto}
