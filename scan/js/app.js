@@ -15,7 +15,7 @@ import { account, redeem, logOut, syncClasses, sendScores } from './account.js';
 const $ = (s, r = document) => r.querySelector(s), view = $('#view');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
-let hasReader = false, readerError = '', route = [], printOpt = { classId: null, kind: 'each', count: 1 };
+let hasReader = false, readerError = '', route = [], printOpt = { classId: null, kind: 'blank' };
 
 function toast(msg, bad) { const t = $('#toast'); t.textContent = msg; t.className = 'show' + (bad ? ' bad' : ''); clearTimeout(toast.t); toast.t = setTimeout(() => { t.className = ''; }, bad ? 6000 : 3200); }
 function ask(title, body, ok) {
@@ -67,26 +67,27 @@ function printTab(q) {
   if (!flatten(q).length) { view.innerHTML = quizTabs(q, 'print') + '<p class="empty pad">Add items on the Answers tab first.</p>'; return; }
   if (!S.classes.has(printOpt.classId)) printOpt.classId = S.classes.keys().next().value || '0';
   if (printOpt.classId === '0') printOpt.kind = 'blank';
-  const cls = S.classes.get(printOpt.classId), named = printOpt.kind === 'each', o = sheetOf(q), a = arrange(q, o.paper, o.copies, named), best = mostCopies(q, o.paper, named), forms = a ? makeForms(q, a, cls) : [], sheets = a ? onPaper(forms.slice(0, a.cols * a.rows * (named ? 1 : a.parts)), o.paper, a.cols, a.rows) : [], total = a ? Math.ceil(forms.length / (a.cols * a.rows)) : 0, custom = ![1, 2, 4].includes(o.copies) || printOpt.custom;
-  view.innerHTML = quizTabs(q, 'print') + `<section class="pad"><label class="field">Class${classSelect(printOpt.classId, 'No class', 'data-in="pClass"')}</label>
-    ${cls ? `<div class="choice"><label><input type="radio" name="k" data-in="pKind" value="each" ${named ? 'checked' : ''}> One sheet per student, name already printed (${students(cls).length})</label><label><input type="radio" name="k" data-in="pKind" value="blank" ${named ? '' : 'checked'}> Blank sheet to photocopy, students shade their markAhan+ ID</label></div>` : '<p class="hint">Without a class list, students shade a number. <a href="#/classes">Add a class</a> to print their names.</p>'}
+  const named = printOpt.kind === 'each', cls = named ? S.classes.get(printOpt.classId) : null, o = sheetOf(q), a = arrange(q, o.paper, o.copies, named), best = mostCopies(q, o.paper, named), forms = a ? makeForms(q, a, cls) : [], sheets = a ? onPaper(forms.slice(0, a.cols * a.rows * (named ? 1 : a.parts)), o.paper, a) : [], total = a ? Math.ceil(forms.length / (a.cols * a.rows)) : 0, custom = !o.auto && (![1, 2, 4].includes(o.copies) || printOpt.custom), fit = mostCopies(q, o.paper, named, true);
+  view.innerHTML = quizTabs(q, 'print') + `<section class="pad">
+    <div class="choice"><label><input type="radio" name="k" data-in="pKind" value="blank" ${named ? '' : 'checked'}> Blank sheet to photocopy. Students write their name and shade their markAhan+ ID</label><label><input type="radio" name="k" data-in="pKind" value="each" ${named ? 'checked' : ''} ${S.classes.size ? '' : 'disabled'}> One sheet per student, name already printed</label></div>
+    ${named ? `<label class="field">Class${classSelect(printOpt.classId, '', 'data-in="pClass"')}</label><p class="hint">${plural(students(cls).length, 'student')}</p>` : S.classes.size ? '' : '<p class="hint"><a href="#/classes">Add a class</a> to print names.</p>'}
     <div class="two"><label class="field">Paper size<select data-in="pPaper">${Object.entries(PAPERS).map(([k, p]) => `<option value="${k}" ${k === o.paper ? 'selected' : ''}>${p.name}</option>`).join('')}</select></label>
-    <label class="field">Copies on each paper<select data-in="pCopies">${[1, 2, 4].map((n) => `<option value="${n}" ${!custom && n === o.copies ? 'selected' : ''}>${n}</option>`).join('')}<option value="0" ${custom ? 'selected' : ''}>Other number</option></select></label></div>
+    <label class="field">Copies on each paper<select data-in="pCopies"><option value="auto" ${o.auto ? 'selected' : ''}>Best fit (${fit})</option>${[1, 2, 4].map((n) => `<option value="${n}" ${!custom && !o.auto && n === o.copies ? 'selected' : ''}>${n}</option>`).join('')}<option value="0" ${custom ? 'selected' : ''}>Other number</option></select></label></div>
     ${custom ? `<label class="field">How many copies on each paper<input type="number" min="1" max="20" data-in="pCustom" value="${o.copies}"></label>` : ''}
-    ${!a ? `<p class="note bad">${plural(o.copies, 'copy').replace('copys', 'copies')} cannot fit on this paper. ${best ? `The most that fits is ${best}.` : 'Choose fewer copies or a bigger paper.'}</p>` : a.parts > 1 ? `<p class="note">These items need ${a.parts} parts per student at this size. ${best ? `To keep each student on one part, use ${best === 1 ? '1 copy' : `up to ${best} copies`} on each paper.` : 'Use fewer copies for fewer parts.'}</p>` : `<p class="hint">Each sheet is only as tall as the items need.${best > o.copies ? ` You can fit up to ${best} on this paper.` : ''}</p>`}
+    ${!a ? `<p class="note bad">${plural(o.copies, 'copy').replace('copys', 'copies')} cannot fit on this paper. ${best ? `The most that fits is ${best}.` : 'Choose fewer copies or a bigger paper.'}</p>` : a.parts > 1 ? `<p class="note">These items need ${a.parts} parts per student at this size. ${best ? `To keep each student on one part, use ${best === 1 ? '1 copy' : `up to ${best} copies`} on each paper.` : 'Use fewer copies for fewer parts.'}</p>` : `<p class="hint">${o.copies < fit ? `This leaves empty space on the paper. ${plural(fit, 'copy').replace('copys', 'copies')} would fill it.` : `Each sheet is only as big as the items need.${best > o.copies ? ` Up to ${best} can fit, but smaller.` : ''}`}</p>`}
     <button data-act="pdf" ${a && forms.length ? '' : 'disabled'}>Save PDF (${plural(total, 'paper')})</button>
     <p class="hint">Print on the paper size you chose, at 100% or "actual size". ${a && a.cols * a.rows > 1 ? 'Cut along the dashed lines before scanning. ' : ''}Use dark pencil or pen.</p>
     <div class="sheets">${sheets.map(toSVG).join('')}</div></section>`;
 }
-const sheetOf = (q) => ({ paper: 'a4', copies: 1, ...(q.sheet || {}) });
+const sheetOf = (q) => { const o = { paper: 'a4', ...(q.sheet || {}) }; return { ...o, auto: !o.copies, copies: o.copies || mostCopies(q, o.paper, printOpt.kind === 'each', true) }; }; // no number chosen: as many as fit well
 function makeForms(q, a, cls) { // in the order they go on the paper
   const o = { classId: cls?.id || '0', className: cls?.name || '' };
-  if (printOpt.kind === 'each') return students(cls).flatMap((student) => buildForms(q, a.v, { ...o, student }));
+  if (cls) return students(cls).flatMap((student) => buildForms(q, a.v, { ...o, student }));
   return buildForms(q, a.v, o).flatMap((f) => Array(a.cols * a.rows).fill(f)); // a whole paper of part 1, then part 2
 }
 // Sizes of the sheets printed from a quiz, newest first.
 const formsOf = (q) => [...(q.prints || [])].reverse().flatMap((v) => (layoutForm(q, v) || []).map((p) => [v, p.h]));
-const allForms = () => { const seen = new Set(); return [...S.quizzes.values()].flatMap(formsOf).filter((f) => { const k = f[0][0] + f[1]; if (seen.has(k)) return false; seen.add(k); return true; }); };
+const allForms = () => { const seen = new Set(); return [...S.quizzes.values()].flatMap(formsOf).filter((f) => { const k = f.join(); if (seen.has(k)) return false; seen.add(k); return true; }); };
 
 function scanTab(q) {
   if (!flatten(q).length) { view.innerHTML = quizTabs(q, 'scan') + '<p class="empty pad">Add items on the Answers tab first.</p>'; return; }
@@ -212,7 +213,7 @@ async function storeSheet(img, classId, replace, live) { // live: the camera pic
 }
 // The straightened paper with its marks: green is right, red is wrong, orange still needs checking.
 function drawMarks(c, q, scan) {
-  if (!scan.v) return; const x = c.getContext('2d'), k = c.width / geo(scan.v, scan.h).w; x.lineWidth = Math.max(2, k * 0.55);
+  if (!layoutForm(q, scan.v)) return; const x = c.getContext('2d'), k = c.width / geo(scan.v, scan.h).w; x.lineWidth = Math.max(2, k * 0.55);
   const ring = (b, col) => { x.strokeStyle = col; x.beginPath(); x.arc(b.x * k, b.y * k, 2.9 * k, 0, 7); x.stroke(); };
   for (const f of layoutForm(q, scan.v)?.[scan.page - 1]?.fields || []) {
     const v = markItem(f.item, scan), col = v.mark === null ? '#d97706' : v.mark ? '#15803d' : '#c81e1e', a = scan.answers[f.item.i];
@@ -374,9 +375,9 @@ const acts = {
   async delSection(b) { const q = curQuiz(), i = +b.closest('.sec').dataset.si; if (q.sections[i].items.some((x) => x.key) && !await ask('Remove these items?', 'Their answers will be removed too.', 'Remove')) return; q.sections.splice(i, 1); await save('quizzes', q); render(true); },
   async setKey(b) { const q = curQuiz(), it = q.sections[b.closest('.sec').dataset.si].items[b.closest('li').dataset.ii]; it.key = it.key === b.dataset.l ? '' : b.dataset.l; for (const x of b.parentElement.querySelectorAll('.bub')) x.setAttribute('aria-pressed', x.dataset.l === it.key); await save('quizzes', q); },
   async pdf() {
-    const q = curQuiz(), cls = S.classes.get(printOpt.classId), o = sheetOf(q), a = arrange(q, o.paper, o.copies, printOpt.kind === 'each'), forms = a ? makeForms(q, a, cls) : []; if (!forms.length) return toast('This class has no students yet.', true);
+    const q = curQuiz(), cls = printOpt.kind === 'each' ? S.classes.get(printOpt.classId) : null, o = sheetOf(q), a = arrange(q, o.paper, o.copies, printOpt.kind === 'each'), forms = a ? makeForms(q, a, cls) : []; if (!forms.length) return toast('This class has no students yet.', true);
     q.prints = [...(q.prints || []).filter((v) => v !== a.v), a.v].slice(-6); await save('quizzes', q); // so the scanner knows this shape
-    saveFile(toPDF(onPaper(forms, o.paper, a.cols, a.rows)), `${safeName(q.title)}${cls ? ' - ' + safeName(cls.name) : ''}.pdf`);
+    saveFile(toPDF(onPaper(forms, o.paper, a)), `${safeName(q.title)}${cls ? ' - ' + safeName(cls.name) : ''}.pdf`);
   },
   camera: startCamera,
   nextPaper: closePreview,
@@ -413,10 +414,10 @@ const changes = {
   async count(e, q) { const s = q.sections[e.closest('.sec').dataset.si], n = clampInt(e.value, 1, 100); while (s.items.length < n) s.items.push({ key: '' }); s.items.length = n; await save('quizzes', q); render(true); },
   async choices(e, q) { const s = q.sections[e.closest('.sec').dataset.si]; s.choices = +e.value; for (const it of s.items) if (it.key && 'ABCDE'.indexOf(it.key) >= s.choices) it.key = ''; await save('quizzes', q); render(true); },
   points(e) { e.value = clampInt(e.value, 1, 50); },
-  pClass(e) { printOpt.classId = e.value; if (e.value !== '0') printOpt.kind = 'each'; render(true); }, pKind(e) { printOpt.kind = e.value; render(true); },
-  async pPaper(e, q) { q.sheet = { ...sheetOf(q), paper: e.value }; await save('quizzes', q); render(true); },
-  async pCopies(e, q) { printOpt.custom = e.value === '0'; if (+e.value) { q.sheet = { ...sheetOf(q), copies: +e.value }; await save('quizzes', q); } render(true); },
-  async pCustom(e, q) { q.sheet = { ...sheetOf(q), copies: clampInt(e.value, 1, 20) }; await save('quizzes', q); render(true); },
+  pClass(e) { printOpt.classId = e.value; render(true); }, pKind(e) { printOpt.kind = e.value; render(true); },
+  async pPaper(e, q) { q.sheet = { ...(q.sheet || {}), paper: e.value }; await save('quizzes', q); render(true); },
+  async pCopies(e, q) { const n = sheetOf(q).copies; printOpt.custom = e.value === '0'; q.sheet = { paper: sheetOf(q).paper, copies: e.value === 'auto' ? 0 : +e.value || n }; await save('quizzes', q); render(true); },
+  async pCustom(e, q) { q.sheet = { paper: sheetOf(q).paper, copies: clampInt(e.value, 1, 20) }; await save('quizzes', q); render(true); },
   scanClass: (e, q) => setKV('scanClass:' + q.id, e.value), sClass(e) { scoresTab.cid = e.value; render(true); },
   async assign(e, q) { const s = S.scans.get(e.closest('[data-scan]').dataset.scan), no = +e.value; if (!no) return; const id = scanId(q.id, s.classId, no, s.page); if (S.scans.has(id)) { e.value = ''; return toast(`${studentName(s.classId, no)} already has this page scanned.`, true); } await moveScan(s, id, no); if (s.drive) { s.drive.at = 0; await save('scans', s); } render(true); runDrive(); },
   rTerm: record('term', true), rComp: record('comp'), rNo: record('no', true),

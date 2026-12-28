@@ -1,7 +1,7 @@
 // Finds a sheet in a photo and reads it. First it looks for the six black squares and reads the
 // code from the straightened page, which works for small, tilted and slightly blurry sheets. If that
 // fails, the QR code gives a first guess of where the page is and the squares pin it down.
-import { geo, decodeQR } from './layout.js';
+import { geo, variant, decodeQR } from './layout.js';
 
 export function solveH(pairs) { // least-squares homography, page mm -> pixels
   const A = Array.from({ length: 8 }, () => new Float64Array(9));
@@ -105,7 +105,9 @@ function areSquares(at, map, G) {
     return i < o * 0.8 && Math.max(...inn) < (i + o) / 2 && Math.min(...out) > (i + o) / 2 - (o - i) * 0.2;
   });
 }
-const roughGeo = (t, ratio) => { const g = geo(t + 'B', 100); return geo(t + 'B', ratio * (g.w - 6 - g.M) + 6 + g.M); };
+const roughGeo = (w, ratio) => geo(variant(true, Math.min(999, Math.round(w)), 100), ratio * (w - 12) + 12);
+// How wide the form is compared with its black squares, which are always 6 units wide.
+const widthOf = ({ tl, tr, bl, br }) => { const d = (a, b) => Math.hypot(a.x - b.x, a.y - b.y) / Math.sqrt(Math.sqrt(a.n * b.n)); return 3 * (d(tl, tr) + d(bl, br)) + 12; };
 
 // All ways four similar dark squares can be the page corners, with two more halfway along the long sides.
 function pagesFrom(blobs, short, sw, sh) {
@@ -151,8 +153,8 @@ function readCode(map, at, QR) { // samples the code square by square, since the
 export function findPages(sm) {
   const short = Math.min(sm.width, sm.height), gray = toGray(sm), at = sampler(gray), out = [];
   for (const p of pagesFrom(darkBlobs(gray, short * 0.12), short, sm.width, sm.height)) {
-    p.types = ['W', 'H'].filter((t) => { const G = roughGeo(t, p.ratio), map = pageMap(p.found, G); return map && areSquares(at, map, G); });
-    if (p.types.length && out.push(p) === 5) break;
+    const w = widthOf(p.found); if (w < 60 || w > 420) continue; p.wide = [1, 0.88, 1.13].map((k) => w * k).find((u) => { const G = roughGeo(u, p.ratio), map = pageMap(p.found, G); return map && areSquares(at, map, G); });
+    if (p.wide && out.push(p) === 5) break;
   }
   return out;
 }
@@ -169,8 +171,8 @@ export function readPages(img, pages, k, forms = []) {
   const at = sampler(toGray(img)); let seen = null;
   for (const p of pages) {
     const big = Object.fromEntries(Object.entries(p.found).map(([n, o]) => [n, { x: o.x * k, y: o.y * k, n: o.n }])), turned = { tl: big.br, tr: big.bl, bl: big.tr, br: big.tl, ml: big.mr, mr: big.ml };
-    const off = (g) => Math.abs(Math.log(p.ratio / ((g.h - 6 - g.M) / (g.w - 6 - g.M)))), near = forms.filter(([v]) => p.types.includes(v[0])).map(([v, h]) => geo(v, h)).filter((g) => off(g) < 0.35).sort((a, b) => off(a) - off(b)).slice(0, 5);
-    const rough = p.types.map((t) => roughGeo(t, p.ratio));
+    const off = (g) => Math.abs(Math.log(p.ratio / ((g.h - 6 - g.M) / (g.w - 6 - g.M)))), near = forms.map(([v, h]) => geo(v, h)).filter((g) => off(g) < 0.35 && Math.abs(Math.log(g.w / p.wide)) < 0.35).sort((a, b) => off(a) - off(b)).slice(0, 5);
+    const rough = [roughGeo(p.wide, p.ratio)];
     const settle = (meta, found) => { if (meta.old) return { error: 'old' }; const G = geo(meta.v, meta.h), map = pageMap(found, G); return map && areSquares(at, map, G) && result(meta, map, found, G); }; // the code says exactly how tall the form is
     for (const [read, list] of [[(m, g) => readCode(m, at, g.qr), near], [(m, g) => cornerQR(img, m, g.qr), rough]]) for (const G of list) for (const found of [big, turned]) { const map = pageMap(found, G), meta = map && read(map, G), r = meta && settle(meta, found); if (r) return r; }
     seen ||= { error: 'code', wide: p.size, points: Object.fromEntries(Object.entries(big).map(([n, o]) => [n, [o.x, o.y]])) };
@@ -314,7 +316,7 @@ export const dotsPerMm = (found) => { const [a, b] = [found.points.tl, found.poi
 
 // The scanned page, straightened and evenly lit, as if it had been put through a scanner.
 export function flatten(img, found, w) { const o = flattenPixels(img, found, w), c = document.createElement('canvas'); c.width = o.width; c.height = o.height; c.getContext('2d').putImageData(o, 0, 0); return c; }
-export function flattenPixels(img, found, w = found.geo.half ? 900 : 1240) {
+export function flattenPixels(img, found, w = Math.round(Math.min(1240, Math.max(900, found.geo.w * 8)))) {
   const h = Math.round(w * found.geo.h / found.geo.w), mm = found.geo.w / w, { data, width, height } = img;
   const out = new ImageData(w, h), o = out.data, S = 8;
   for (let by = 0; by < h; by += S) for (let bx = 0; bx < w; bx += S) {
