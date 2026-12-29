@@ -1,15 +1,37 @@
-// Offline support. Change VERSION whenever any app file changes.
-const VERSION = 'markahan-scan-app-v11', READER = 'markahan-scan-reader-v1';
-const SHELL = ['./', 'index.html', 'style.css', 'manifest.webmanifest', 'js/app.js', 'js/store.js', 'js/config.js', 'js/drive.js', 'js/papers.js', 'js/record.js', 'js/layout.js', 'js/imaging.js', 'js/scanner.js', 'js/aim.js', 'js/ids.js', 'js/account.js', 'js/scan-core.js', 'js/scan-worker.js', 'js/match.js', 'js/reader.js', 'js/reader-worker.js', 'vendor/jsQR.js', 'vendor/qrcode.mjs', 'vendor/ort.wasm.bundle.min.mjs', 'icons/icon-192.png', 'icons/icon-512.png'];
-self.addEventListener('install', (e) => e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting())));
-self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k.startsWith('markahan-scan-app-') && k !== VERSION).map((k) => caches.delete(k)))).then(() => self.clients.claim())));
-// These two headers let the handwriting reader use more than one processor core.
-const isolate = (r) => { if (!r || r.status !== 200 || r.type === 'opaque') return r; const h = new Headers(r.headers); h.set('Cross-Origin-Opener-Policy', 'same-origin'); h.set('Cross-Origin-Embedder-Policy', 'require-corp'); h.set('Cross-Origin-Resource-Policy', 'same-origin'); return new Response(r.body, { status: 200, headers: h }); };
-self.addEventListener('fetch', (e) => {
-  const u = new URL(e.request.url);
-  if (e.request.method !== 'GET' || u.origin !== location.origin || !u.href.startsWith(self.registration.scope)) return;
-  e.respondWith((async () => {
-    const hit = await (await caches.open(READER)).match(e.request) || await (await caches.open(VERSION)).match(e.request, { ignoreSearch: true });
-    return isolate(hit || await fetch(e.request));
-  })());
+/* markAhan+ phone app: keeps the app's own small files (page, icons) on the phone.
+   The portal itself always loads live from Google, so grades are never stale. */
+var CACHE = 'markahan-shell-v2';
+var FILES = ['./', 'index.html', 'manifest.json', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
+
+self.addEventListener('install', function (e) {
+  e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(FILES); }).then(function () { return self.skipWaiting(); }));
+});
+self.addEventListener('activate', function (e) {
+  e.waitUntil(caches.keys().then(function (keys) {
+    return Promise.all(keys.filter(function (k) { return k.indexOf('markahan-shell-') === 0 && k !== CACHE; }).map(function (k) { return caches.delete(k); }));
+  }).then(function () { return self.clients.claim(); }));
+});
+self.addEventListener('fetch', function (e) {
+  var url = new URL(e.request.url);
+  if (e.request.method !== 'GET' || url.origin !== self.location.origin) return;   // the portal is never cached
+  e.respondWith(fetch(e.request).then(function (r) {
+    var copy = r.clone(); caches.open(CACHE).then(function (c) { c.put(e.request, copy); });
+    return r;
+  }).catch(function () { return caches.match(e.request).then(function (r) { return r || caches.match('index.html'); }); }));
+});
+
+/* phone & PC notifications sent by the portal (Firebase Cloud Messaging, data messages) */
+self.addEventListener('push', function (e) {
+  var d = {};
+  try { var j = e.data ? e.data.json() : {}; d = j.data || (j.notification ? { title: j.notification.title, body: j.notification.body } : j); } catch (x) { d = { title: 'markAhan+', body: e.data ? e.data.text() : '' }; }
+  var opt = { body: d.body || '', icon: 'icon-192.png', badge: 'icon-192.png', data: { link: d.link || './' }, renotify: !!d.tag, tag: d.tag || undefined, vibrate: [200, 100, 200] };
+  e.waitUntil(self.registration.showNotification(d.title || 'markAhan+', opt));
+});
+self.addEventListener('notificationclick', function (e) {
+  e.notification.close();
+  var link = (e.notification.data && e.notification.data.link) || './';
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (list) {
+    for (var i = 0; i < list.length; i++) { if (list[i].url.indexOf(self.registration.scope) === 0 && 'focus' in list[i]) return list[i].focus(); }
+    return self.clients.openWindow(link);
+  }));
 });
