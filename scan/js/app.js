@@ -6,7 +6,7 @@ import { makeAim } from './aim.js';
 import { S, openStore, put, drop, getPhoto, putScan, dropScan, moveScan, getKV, setKV, newId, students, studentName, scansOf, scanId, whose, markItem, result, toCheck } from './store.js';
 import { readerReady, downloadReader, readImage, READER_MB } from './reader.js';
 import { CONFIG } from './config.js';
-import { driveSet, driveOn, driveOff, signIn, finishSignIn, savePaper } from './drive.js';
+import { driveSet, driveOn, driveOff, signIn, finishSignIn, savePaper, driveUser } from './drive.js';
 import { papersPDF } from './papers.js';
 import { fillRecord, pair, same } from './record.js';
 import { readIds, addIds } from './ids.js';
@@ -32,7 +32,20 @@ const safeName = (s) => (s || 'quiz').replace(/[^\p{L}\p{N} _-]+/gu, '').trim().
 
 /* ---------- Screens ---------- */
 const TABS = [['key', 'Answers'], ['print', 'Print'], ['scan', 'Scan'], ['check', 'Check'], ['scores', 'Scores']];
-const head = (title, back, extra = '') => `<header class="top">${back ? `<a class="back" href="${back}" aria-label="Back">‹</a>` : ''}<div class="brand"><span class="bn">markAhan<b>+</b> Snap</span><h1>${title}</h1></div>${extra}<span class="net" title="Connection"></span></header>`;
+const head = (title, back, extra = '') => `<header class="top">${back ? `<a class="back" href="${back}" aria-label="Back">‹</a>` : ''}<div class="brand"><span class="bn">markAhan<b>+</b> Snap</span><h1>${title}</h1></div>${extra}${appBtns()}<span class="net" title="Connection"></span></header>`;
+// Install and full screen
+const ICON = { inst: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 17v3h16v-3"/></svg>', fs: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>', fsx: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5"/></svg>' };
+const appBtns = () => `<button type="button" class="hb inst" data-act="install" aria-label="Install the app" title="Install the app">${ICON.inst}</button><button type="button" class="hb fs" data-act="fullscreen" aria-label="Full screen" title="Full screen">${ICON.fs}${ICON.fsx}</button>`;
+let installEv = null, fsTried = false;
+const mq = (m) => matchMedia(`(display-mode: ${m})`).matches;
+const installed = () => mq('fullscreen') || mq('standalone') || navigator.standalone === true;
+const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const fsEl = () => document.fullscreenElement || document.webkitFullscreenElement;
+const fsOK = () => !!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen) && !mq('fullscreen');
+const fsAuto = () => localStorage.getItem('snap-fullscreen') !== '0';
+const fsOn = () => { const d = document.documentElement; try { return Promise.resolve(d.requestFullscreen ? d.requestFullscreen({ navigationUI: 'hide' }) : d.webkitRequestFullscreen()).catch(() => {}); } catch { return Promise.resolve(); } };
+const fsOff = () => { try { return Promise.resolve((document.exitFullscreen || document.webkitExitFullscreen).call(document)).catch(() => {}); } catch { return Promise.resolve(); } };
+const appState = () => { const b = document.body.classList; b.toggle('can-install', !installed() && (!!installEv || isIOS)); b.toggle('can-fs', fsOK()); b.toggle('is-fs', !!fsEl()); };
 
 function home() {
   const qs = [...S.quizzes.values()].sort((a, b) => b.made - a.made);
@@ -151,9 +164,13 @@ function classes() {
   view.innerHTML = head('Classes') + `<section class="pad"><div class="row between"><h2>Your classes</h2><button class="quiet" data-act="newClass">New class</button></div>${accountBox()}<details class="more"><summary>Other ways to add classes and IDs</summary><form class="note" id="portal"><b>Load with an app code</b><p>Use the app code and PIN of your Class Monitoring app. New students are added and printed student numbers never change.</p><div class="row wrap"><label>App code <input id="pCode" size="10" maxlength="9" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="ABCD-2345"></label><label>PIN <input id="pPin" size="4" maxlength="4" inputmode="numeric" type="password" autocomplete="off"></label><button data-act="loadClasses" type="button">Load classes</button></div></form><div class="note"><b>markAhan+ ID numbers</b><p>Choose the ZipGrade import files (CSV) from your school folder. Each student keeps the same number, now as their markAhan+ ID. The files are read on this phone only.</p><label class="btn quiet">Choose ID files<input type="file" id="idFiles" accept=".csv,text/csv" multiple hidden></label><div id="idPick"></div></div></details>${S.classes.size ? `<ul class="list">${[...S.classes.values()].map((c) => `<li><a href="#/class/${c.id}"><b>${esc(c.name)}</b><span>${plural(students(c).length, 'student')}${c.subject ? ' · ' + esc(c.subject) : ''}</span></a></li>`).join('')}</ul>` : '<p class="empty">Add a class so sheets print with names and scores line up with your class record.</p>'}</section>`;
 }
 function classPage(c) {
+  const all = students(c), withId = all.filter((s) => s.id), idsOnly = all.length > 0 && withId.length === all.length;
+  const idList = (sex, label) => { const l = all.filter((s) => s.sex === sex); return `<div class="field"><span>${label} <small>${l.length}</small></span><ol class="idlist">${l.map((s) => `<li><span class="no">${s.no}</span><b>${esc(s.id)}</b></li>`).join('') || '<li class="muted">None</li>'}</ol></div>`; };
+  const boxes = `<div class="two"><label class="field">Boys<textarea data-in="boys" rows="14" spellcheck="false">${esc(c.boys.join('\n'))}</textarea></label><label class="field">Girls<textarea data-in="girls" rows="14" spellcheck="false">${esc(c.girls.join('\n'))}</textarea></label></div>`;
   view.innerHTML = head(esc(c.name), '#/classes') + `<section class="pad"><label class="field">Section name<input data-in="cName" value="${esc(c.name)}"></label><label class="field">Subject<input data-in="cSubject" value="${esc(c.subject || '')}" placeholder="Science"></label>
-    <p class="hint">Paste the names from your class record, one per line, in the same order. Boys are numbers 1 to 40 and girls 41 to 80, matching the class record rows.</p>
-    ${students(c).length ? `<p class="hint">${students(c).filter((s) => s.id).length} of ${plural(students(c).length, 'student')} have a markAhan+ ID.${students(c).some((s) => !s.id) && students(c).some((s) => s.id) ? ' Missing: ' + students(c).filter((s) => !s.id).map((s) => esc(s.name)).join('; ') : ''}</p>` : ''}<div class="two"><label class="field">Boys<textarea data-in="boys" rows="14" spellcheck="false">${esc(c.boys.join('\n'))}</textarea></label><label class="field">Girls<textarea data-in="girls" rows="14" spellcheck="false">${esc(c.girls.join('\n'))}</textarea></label></div>
+    ${idsOnly ? `<p class="hint">All ${plural(all.length, 'student')} have a markAhan+ ID. Only the ID numbers show here. Boys are numbers 1 to 40 and girls 41 to 80, matching the class record rows.</p><div class="two">${idList('M', 'Boys')}${idList('F', 'Girls')}</div><details class="more"><summary>Edit the student list</summary><p class="hint">Names stay on this phone so sheets and scores line up with your class record. One name per line, in class record order.</p>${boxes}</details>`
+    : `<p class="hint">Paste the names from your class record, one per line, in the same order. Boys are numbers 1 to 40 and girls 41 to 80, matching the class record rows.</p>
+    ${all.length ? `<p class="hint">${withId.length} of ${plural(all.length, 'student')} have a markAhan+ ID.${withId.length ? ' Missing: ' + all.filter((s) => !s.id).map((s) => esc(s.name)).join('; ') : ''}</p>` : ''}${boxes}`}
     <button class="quiet bad" data-act="delClass">Delete class</button></section>`;
 }
 const accountBox = () => { const a = account(); return !a ? '<div class="note"><b>Your markAhan+ account</b><p>Log in to load your sections, students and markAhan+ ID numbers.</p><a class="btn" href="#/login">Log in with markAhan+</a></div>' : `<div class="note"><b>${esc(a.name)}</b><p>Logged in to markAhan+.${a.synced ? ` Classes updated ${esc(new Date(a.synced).toLocaleString())}.` : ''}</p><div class="row wrap"><button data-act="syncNow">Update classes</button><button class="quiet" data-act="logOut">Log out</button></div></div>`; };
@@ -173,13 +190,42 @@ async function updateClasses(tell) { // also runs by itself when the app opens
 }
 const takeLink = () => { const l = location.hash.match(/^#link=([A-Za-z0-9]{8})$/)?.[1]; if (l) history.replaceState(null, '', location.pathname + '#/login'); return l; }; // the portal's link carries the one-time code
 const sendNow = () => { if (!cam && !busy) sendScores().catch((e) => { if (e.login) { toast(e.message, true); render(true); } }); };
+// Google Drive backup: the teacher picks which Google account (DepEd or personal) gets the papers.
+const DRIVE_EMAIL = 'snap-drive-email', DRIVE_WHO = 'snap-drive-who';
+const driveEmail = () => localStorage.getItem(DRIVE_EMAIL) || '', driveWho = () => localStorage.getItem(DRIVE_WHO) || '';
+const okEmail = (e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
+function driveBox() {
+  const who = driveWho();
+  const pick = `<label class="field">Back up to this Google account<input type="email" id="driveEmail" data-in="driveEmail" value="${esc(driveEmail())}" placeholder="name@deped.gov.ph or name@gmail.com" autocomplete="email" autocapitalize="off" spellcheck="false"></label><p class="hint">Use your DepEd account or a personal Gmail, whichever you like. Google opens that account when you connect.</p>`;
+  if (!driveSet()) return pick + '<p>Saving to Google Drive is not switched on in this copy of the app yet. Until then, use Save backup below, or save papers as a PDF from the Scores tab.</p>';
+  if (driveOn()) return `<p class="drive-on"><b>Connected${who ? ': ' + esc(who) : ''}</b><br>New papers are saved by themselves for about an hour, then Google asks you to sign in again.</p><div class="row wrap"><button class="quiet" data-act="driveSwitch">Use another account</button><button class="quiet" data-act="driveOut">Disconnect</button></div>`;
+  return pick + `<button data-act="driveIn">${who ? 'Connect again' : 'Connect my Google Drive'}</button>`;
+}
+// How much of the space the browser allows this app is used. This is not the whole phone,
+// but the browser's allowance shrinks as the phone fills up, so it is a fair warning sign.
+const mb = (n) => n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : Math.max(0.1, n / 1e6).toFixed(n < 1e7 ? 1 : 0) + ' MB';
+const storageBox = () => navigator.storage?.estimate ? '<div class="store" id="store"><div class="store-bar"><i style="width:0"></i></div><p class="hint" id="storeT">Checking storage…</p></div>' : '';
+async function showStorage() {
+  const box = $('#store'); if (!box) return;
+  try {
+    const { usage = 0, quota = 0 } = await navigator.storage.estimate(); if (!quota) throw 0;
+    const pct = Math.min(1, usage / quota), left = Math.max(0, quota - usage), full = pct >= 0.8 || left < 300e6;
+    box.classList.toggle('warn', full); box.classList.toggle('mid', !full && pct >= 0.5);
+    $('i', box).style.width = Math.max(2, Math.round(pct * 100)) + '%';
+    $('#storeT').innerHTML = `<b>${mb(usage)}</b> used of about ${mb(quota)} that this phone's browser allows markAhan+ Snap (${Math.round(pct * 100)}%).${full ? ' <b>Space is running low.</b> Back up to Google Drive so papers are safe, then remove old quizzes.' : ''}`;
+    document.querySelector('#driveH .rec')?.toggleAttribute('hidden', !full);
+  } catch { box.hidden = true; }
+}
 function settings() {
-  view.innerHTML = head('Settings') + `<section class="pad"><h2>markAhan+</h2>${accountBox()}<h2>Your Google Drive</h2><p class="hint">Scanned papers are saved on this phone and, when you connect it, in your own Google Drive, in a folder named markAhan Scan. The photos are never sent to the markAhan+ portal or its owner. The portal only gets scores and a link that opens the paper from your own Drive.</p>
-    ${!driveSet() ? '<p>Not set up yet. You can still save papers as a PDF from the Scores tab.</p>' : driveOn() ? '<p>Connected. New papers are saved by themselves for about an hour, then Google asks you to sign in again.</p><button class="quiet" data-act="driveOut">Disconnect</button>' : '<button data-act="driveIn">Connect my Google Drive</button>'}
+  view.innerHTML = head('Settings') + `<section class="pad"><h2>markAhan+</h2>${accountBox()}<h2 id="driveH">Your Google Drive <span class="tag rec" hidden>Recommended</span></h2>${storageBox()}<p class="hint">Scanned papers are saved on this phone and, when you connect it, in your own Google Drive, in a folder named markAhan+ Snap. The photos are never sent to the markAhan+ portal or its owner. The portal only gets scores and a link that opens the paper from your own Drive.</p>
+    ${driveBox()}
     <h2>Handwriting reader</h2>${hasReader ? '<p>On this device. Works without internet.</p>' : `<p>Not on this device yet.</p><button data-act="getReader">Download reader (${READER_MB} MB)</button><progress id="dl" max="1" value="0" hidden></progress>`}
     <p class="hint">It reads English best and sometimes corrects a misspelled word by itself, so do not use it for spelling tests.</p>
     <h2>Backup</h2><p class="hint">Quizzes, classes and scans are kept only on this device. Save a backup often, or use one to move to another phone. The full-size paper photos are not in the backup, so save those to Google Drive or as a PDF.</p><div class="row wrap"><button class="quiet" data-act="backup">Save backup</button><label class="btn quiet">Restore backup<input type="file" id="restore" accept=".json,application/json" hidden></label></div>
+    <h2>App on this phone</h2>${installed() ? '<p>Installed. It opens full screen from your home screen.</p>' : installEv ? '<p>Add markAhan+ Snap to your home screen so it opens like an app, full screen and offline.</p><button data-act="install">Install the app</button>' : isIOS ? '<p>To install on iPhone or iPad, open this page in Safari, tap the Share button, then Add to Home Screen.</p>' : '<p>To install, open your browser menu and choose Install app or Add to Home screen.</p>'}
+    ${fsOK() ? `<div class="row wrap" style="margin-top:10px"><button class="quiet" data-act="fullscreen">${fsEl() ? 'Leave full screen' : 'Full screen'}</button></div><label class="check"><input type="checkbox" data-in="fsAuto" ${fsAuto() ? 'checked' : ''}> Always open in full screen</label>` : ''}
     <h2>Offline and updates</h2><p id="off">${navigator.serviceWorker?.controller ? 'Ready to use offline.' : 'Reload once while online to finish offline setup.'}</p><p class="hint">When the phone is online, the app checks for a new version by itself and shows a bar when one is ready.</p><button class="quiet" data-act="checkUpdate">Check for updates</button></section>`;
+  showStorage();
 }
 
 function render(keep) {
@@ -392,8 +438,21 @@ const acts = {
   async logOut() { if (!await ask('Log out of markAhan+?', 'Classes, quizzes and scans stay on this phone.', 'Log out')) return; await logOut(); render(true); },
   async syncNow(b) { if (!navigator.onLine) return toast('Connect to the internet first.', true); b.disabled = true; await updateClasses(true); b.disabled = false; },
   checkUpdate(b) { checkUpdate(b); },
-  driveIn() { if (driveOn()) return runDrive(); if (!navigator.onLine) return toast('Connect to the internet first.', true); signIn(location.hash || '#/'); },
-  driveOut() { driveOff(); render(true); },
+  async install() {
+    if (installEv) { const e = installEv; installEv = null; e.prompt(); const r = await e.userChoice.catch(() => ({})); if (r.outcome !== 'accepted') installEv = e; appState(); if (route[0] === 'settings') render(true); return; }
+    if (isIOS) { const d = $('#ask'); d.innerHTML = '<form method="dialog"><h2>Install markAhan+ Snap</h2><p>Open this page in Safari, tap the Share button at the bottom, then choose Add to Home Screen. The app then opens from your home screen without the browser bars.</p><div class="row end"><button value="ok">OK</button></div></form>'; d.showModal(); return; }
+    toast('Open your browser menu and choose Install app or Add to Home screen.');
+  },
+  async fullscreen() { if (fsEl()) { await fsOff(); } else { await fsOn(); } fsTried = true; appState(); if (route[0] === 'settings') render(true); },
+  driveIn() {
+    if (driveOn()) return runDrive(); if (!navigator.onLine) return toast('Connect to the internet first.', true);
+    const f = $('#driveEmail'), e = (f ? f.value : driveEmail()).trim();
+    if (f && e && !okEmail(e)) { f.focus(); return toast('Check the email address.', true); }
+    if (f) localStorage.setItem(DRIVE_EMAIL, e);
+    signIn(location.hash || '#/', e || driveWho());
+  },
+  driveSwitch() { driveOff(); localStorage.removeItem(DRIVE_WHO); location.hash = '#/settings'; render(true); setTimeout(() => $('#driveEmail')?.focus(), 50); },
+  driveOut() { driveOff(); localStorage.removeItem(DRIVE_WHO); render(true); },
   async loadClasses(b) { const code = $('#pCode').value.trim(), pin = $('#pPin').value.trim(); if (code.replace(/[^a-z0-9]/gi, '').length !== 8 || !/^\d{4}$/.test(pin)) return toast('Enter the 8-character app code and the 4-digit PIN.', true); b.disabled = true; b.textContent = 'Loading'; try { toast(await loadClasses(code, pin)); render(true); } finally { b.disabled = false; b.textContent = 'Load classes'; } },
   async papers() { const q = curQuiz(), cid = scoresTab.cid, list = scansOf(q.id, cid).filter((s) => s.photo).sort((a, b) => a.no - b.no || a.page - b.page), pages = []; for (const s of list) { const p = await getPhoto(s.id); if (p) pages.push({ ...p, label: `${studentName(cid, s.no)}   page ${s.page}` }); } if (!pages.length) return toast('No paper photos are kept for these scans.', true); saveFile(papersPDF(pages), `${safeName(q.title)}${S.classes.has(cid) ? ' - ' + safeName(S.classes.get(cid).name) : ''} papers.pdf`, true); },
   async useIds() { const pick = [...document.querySelectorAll('#idPick input:checked')].map((x) => idList[+x.value]); if (!pick.length) return toast('Tick at least one section.', true); const r = addIds(pick, S.classes, (n) => newId(n, S.classes)); for (const c of r.changed) await save('classes', c); render(true); toast(`${plural(r.matched, 'ID')} added.${r.left.length ? ` No match for: ${r.left.join('; ')}` : ''}`, r.left.length > 0); },
@@ -405,6 +464,8 @@ const acts = {
 };
 const clampInt = (v, a, b) => Math.max(a, Math.min(b, Math.round(+v) || a));
 const inputs = {
+  driveEmail: (e) => { localStorage.setItem(DRIVE_EMAIL, e.value.trim()); },
+  fsAuto: (e) => { localStorage.setItem('snap-fullscreen', e.checked ? '1' : '0'); },
   title: (e, q) => { q.title = e.value; $('.top h1').textContent = e.value || 'Untitled quiz'; return save('quizzes', q); },
   answer: (e, q) => { q.sections[e.closest('.sec').dataset.si].items[e.closest('li').dataset.ii].key = e.value; return save('quizzes', q); },
   points: (e, q) => { q.sections[e.closest('.sec').dataset.si].points = clampInt(e.value, 1, 50); return save('quizzes', q); },
@@ -439,9 +500,15 @@ document.addEventListener('change', async (e) => {
 });
 addEventListener('popstate', () => { if (cam && !history.state?.cam) stopCamera(); }); addEventListener('hashchange', () => { const l = takeLink(); render(); if (l) useCode(l).catch((e) => toast(e.message, true)); }); addEventListener('online', () => { runDrive(); updateClasses(); }); addEventListener('offline', showDrive); document.addEventListener('visibilitychange', () => { if (document.hidden) stopCamera(); });
 
-const signed = finishSignIn(); await openStore(); hasReader = await readerReady().catch(() => false); const link = takeLink(); render(); runQueue(); runDrive(); setInterval(sendNow, 8000); if (link) useCode(link).catch((e) => toast(e.message, true)); else updateClasses(); if (signed) toast(signed.error || 'Google Drive is connected.', !!signed.error);
+const signed = finishSignIn(); await openStore(); hasReader = await readerReady().catch(() => false); const link = takeLink(); render(); runQueue(); runDrive(); setInterval(sendNow, 8000); if (link) useCode(link).catch((e) => toast(e.message, true)); else updateClasses(); if (signed) toast(signed.error || 'Google Drive is connected.', !!signed.error); if (signed?.ok) driveUser().then((u) => { if (u.emailAddress) { localStorage.setItem(DRIVE_WHO, u.emailAddress); const want = driveEmail(); if (want && want.toLowerCase() !== u.emailAddress.toLowerCase()) toast(`Connected as ${u.emailAddress}, not ${want}.`, true); if (route[0] === 'settings') render(true); } }).catch(() => {});
 /* ---------- Online pill and app updates ---------- */
 const netState = () => document.body.classList.toggle('online', navigator.onLine); netState(); addEventListener('online', netState); addEventListener('offline', netState);
+addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEv = e; appState(); if (route[0] === 'settings') render(true); });
+addEventListener('appinstalled', () => { installEv = null; appState(); toast('markAhan+ Snap is on your home screen.'); if (route[0] === 'settings') render(true); });
+['fullscreenchange', 'webkitfullscreenchange'].forEach((t) => document.addEventListener(t, () => { appState(); if (route[0] === 'settings') render(true); }));
+// Phones: go full screen on the first tap, since browsers only allow it after a tap.
+document.addEventListener('click', (e) => { if (fsTried || !fsAuto() || fsEl() || !fsOK() || !matchMedia('(pointer: coarse)').matches || e.target.closest('[data-act="fullscreen"],[data-act="install"],input[type="file"],label.btn,select,dialog')) return; fsTried = true; fsOn().then(appState); }, true);
+appState();
 let swReg = null, hadSW = !!navigator.serviceWorker?.controller, updShown = false;
 function showUpdate(ready) {
   const u = $('#upd'); if (!u) return; u.hidden = false; u.classList.toggle('ready', ready);

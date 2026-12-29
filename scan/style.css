@@ -69,3 +69,16 @@ body{padding-bottom:calc(66px + env(safe-area-inset-bottom))}
 #upd b{flex:1;min-width:180px}#upd button{min-height:38px;padding:6px 14px}#upd #updGo{background:var(--ink);border-color:var(--ink);color:#fff}
 #upd:not(.ready) #updX{display:none}
 body.scanning #upd{display:none}
+
+/* Class page: ID numbers only */
+.idlist{list-style:none;margin:6px 0 0;padding:0;border:1px solid #e3e8f2;border-radius:12px;background:#fff;max-height:420px;overflow:auto}.idlist li{display:flex;gap:12px;align-items:center;padding:7px 12px;border-top:1px solid #eef1f6;font-weight:400}.idlist li:first-child{border-top:0}.idlist .no{min-width:22px;color:#5d6678;font-size:13px;text-align:right}.idlist b{font:700 15px/1.2 Consolas,Menlo,monospace;letter-spacing:1px;color:var(--ink,#16365c)}.field small{color:#5d6678;font-weight:400}
+/* Install and full screen buttons */
+.top .hb{display:none;flex:none;width:34px;min-height:34px;height:34px;padding:0;border-radius:8px}.top .hb svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.top .hb.inst{background:var(--gold);color:var(--ink)}
+.can-install .top .hb.inst,.can-fs .top .hb.fs{display:inline-flex}.top .hb.fs svg+svg,.is-fs .top .hb.fs svg:first-child{display:none}.is-fs .top .hb.fs svg+svg{display:block}
+.check{display:flex;gap:8px;align-items:center;margin:10px 0 4px;font-size:15px}.check input{width:20px;height:20px}
+/* Storage meter and Drive account */
+.store{margin:6px 0 14px}.store-bar{height:12px;border-radius:8px;background:#e3e8f2;overflow:hidden}.store-bar i{display:block;height:100%;background:var(--ok);border-radius:8px;transition:width .4s}
+.store.mid .store-bar i{background:var(--gold)}.store.warn .store-bar i{background:var(--no)}.store p{margin:6px 0 0}.store.warn p b{color:var(--no)}
+.tag.rec{font-size:12px;padding:3px 9px;margin-left:6px;vertical-align:middle;background:var(--okbg);border-color:#9fd3b6;color:var(--ok)}
+.drive-on b{color:var(--ok)}

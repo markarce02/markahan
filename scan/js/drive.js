@@ -10,10 +10,10 @@ const token = () => { try { const t = JSON.parse(sessionStorage.getItem(TOKEN));
 export const driveOn = () => !!token();
 export const driveOff = () => sessionStorage.removeItem(TOKEN);
 
-export function signIn(back) {
+export function signIn(back, hint) {
   const state = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
   localStorage.setItem(STATE, JSON.stringify({ state, back, at: Date.now() }));
-  location.assign('https://accounts.google.com/o/oauth2/v2/auth?' + new URLSearchParams({ client_id: CONFIG.googleClientId, redirect_uri: redirectUri(), response_type: 'token', scope: SCOPE, state }));
+  location.assign('https://accounts.google.com/o/oauth2/v2/auth?' + new URLSearchParams({ client_id: CONFIG.googleClientId, redirect_uri: redirectUri(), response_type: 'token', scope: SCOPE, state, ...(hint ? { login_hint: hint } : { prompt: 'select_account' }) }));
 }
 export const redirectUri = () => location.origin + location.pathname.replace(/index\.html$/, '');
 
@@ -56,8 +56,11 @@ export async function savePaper({ id, tag, name, folderTag, folderName, blob }) 
   for (let again = false; ; again = true) {
     try {
       const old = await find(tag); if (old) return (await send(old, { name }, blob)).id;
-      const into = await folder(folderTag, folderName, await folder('root', 'markAhan Scan'));
+      const into = await folder(folderTag, folderName, await folder('root', 'markAhan+ Snap'));
       return (await send(null, { name, parents: [into], appProperties: { mkscan: tag } }, blob)).id;
     } catch (e) { if (e.status !== 404 || again) throw e; folders.clear(); } // the folder was deleted meanwhile
   }
 }
+
+/** The Google account that is connected now, read from Drive itself. */
+export async function driveUser() { const r = await call('/drive/v3/about?fields=user(emailAddress,displayName)'); return r.user || {}; }
