@@ -1,143 +1,16 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>markAhan+</title>
-<meta name="description" content="markAhan+ · NCSHS Grades Portal (phone app)">
-<link rel="manifest" href="manifest.json">
-<meta name="theme-color" content="#0B2A66">
-<link rel="icon" type="image/png" href="icon-192.png">
-<link rel="apple-touch-icon" href="apple-touch-icon.png">
-<link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
-<meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="markAhan+">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<style>
-  html, body { margin: 0; height: 100%; background: #0B2A66; overflow: hidden; }
-  body { font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #fff; }
-  #app { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 100dvh; border: 0; background: #fff; }
-  #ld, #ios { position: fixed; inset: 0; z-index: 2; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
-        background: #0B2A66; text-align: center; padding: 24px; padding-top: max(24px, env(safe-area-inset-top)); box-sizing: border-box; transition: opacity .35s ease; }
-  #ld img, #ios img { width: 108px; height: 108px; border-radius: 24px; box-shadow: 0 10px 30px rgba(0,0,0,.35); }
-  b.nm { font-size: 22px; letter-spacing: .2px; }
-  b.nm span { color: #F5B300; }
-  .bar { width: 160px; height: 4px; border-radius: 4px; background: rgba(255,255,255,.18); overflow: hidden; }
-  .bar i { display: block; width: 40%; height: 100%; background: #F5B300; border-radius: 4px; animation: mv 1.1s ease-in-out infinite; }
-  @keyframes mv { 0% { transform: translateX(-100%); } 100% { transform: translateX(260%); } }
-  small { opacity: .8; font-size: 12.5px; max-width: 320px; }
-  a { color: #F5B300; }
-  #ld.off { opacity: 0; pointer-events: none; }
-  #off { position: fixed; inset: 0; z-index: 5; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; background: #0B2A66; text-align: center; padding: 24px; box-sizing: border-box; }
-  #off img { width: 96px; height: 96px; border-radius: 22px; box-shadow: 0 10px 30px rgba(0,0,0,.35); }
-  #off .t { font-size: 20px; font-weight: 800; }
-  #off .go { display: inline-block; background: #F5B300; color: #0B2A66; font-weight: 800; padding: 12px 22px; border-radius: 12px; text-decoration: none; }
-  @media (orientation: landscape) and (max-height: 500px) { #off { gap: 8px; } #off img { width: 64px; height: 64px; } }
-  [hidden] { display: none !important; }
-  #ios { overflow: auto; justify-content: flex-start; padding-top: max(40px, env(safe-area-inset-top)); }
-  #ios ol { text-align: left; max-width: 340px; margin: 4px auto; padding-left: 22px; }
-  #ios li { margin: 8px 0; }
-  #ios .sh { display: inline-block; vertical-align: -4px; width: 18px; height: 18px; }
-  #ios .go { display: inline-block; margin-top: 6px; background: #F5B300; color: #0B2A66; font-weight: 800; padding: 11px 20px; border-radius: 12px; text-decoration: none; }
-  #inst { position: fixed; left: 50%; bottom: max(14px, env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 3; border: 0; border-radius: 999px;
-          background: #F5B300; color: #0B2A66; font: 800 15px system-ui, sans-serif; padding: 12px 24px; box-shadow: 0 6px 20px rgba(0,0,0,.35); cursor: pointer; }
-  #ihint { position: fixed; left: 50%; bottom: max(70px, calc(env(safe-area-inset-bottom) + 70px)); transform: translateX(-50%); z-index: 4; width: min(340px, 90vw);
-           background: #fff; color: #0B2A66; border-radius: 14px; padding: 12px 14px; box-shadow: 0 10px 30px rgba(0,0,0,.35); font-size: 13.5px; text-align: left; }
-  #ihint button { float: right; border: 0; background: #0B2A66; color: #fff; border-radius: 8px; padding: 5px 10px; font: 700 12px system-ui, sans-serif; margin-left: 8px; }
-</style>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>markAhan+ Snap</title><meta name="description" content="Check bubble sheets and written answers offline.">
+<meta name="theme-color" content="#16365c"><link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icons/icon-192.png"><link rel="apple-touch-icon" href="icons/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="markAhan+ Snap">
+<link rel="stylesheet" href="style.css"><script src="vendor/jsQR.js" defer></script><script type="module" src="js/app.js"></script>
 </head>
 <body>
-<div id="ld" role="status">
-  <img src="icon-192.png" alt="">
-  <b class="nm">markAhan<span>+</span></b>
-  <div class="bar"><i></i></div>
-  <small>Opening the NCSHS Grades Portal…<br>Sign in to your DepEd Google account in this browser if it asks.</small>
-  <small id="slow" hidden>Taking long? <a id="open" href="#">Open the portal in the browser</a></small>
-</div>
-<div id="off" hidden>
-  <img src="icon-192.png" alt="">
-  <div class="t">📶 No internet connection</div>
-  <small>The markAhan+ portal needs internet. Your offline apps (Class Monitoring and Attendance) still work without it.</small>
-  <a class="go" href="offline/">Open the offline apps</a>
-  <small>The portal opens by itself when you are back online.</small>
-</div>
-<div id="ios" hidden>
-  <img src="apple-touch-icon.png" alt="">
-  <b class="nm">markAhan<span>+</span></b>
-  <div>Add markAhan+ to your iPhone Home Screen</div>
-  <ol>
-    <li>Tap <b>Open the portal</b> below. It opens in Safari.</li>
-    <li>On the portal, tap <b>Share</b> <svg class="sh" viewBox="0 0 24 24" fill="none" stroke="#F5B300" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m8 7 4-4 4 4"/><path d="M6 11H5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1h-1"/></svg> then <b>Add to Home Screen</b> and <b>Add</b>.</li>
-    <li>Open markAhan+ from that new icon: it runs full screen, without the Safari bar.</li>
-  </ol>
-  <a id="iosgo" class="go" href="#">Open the portal</a>
-  <small>Use <b>Safari</b>. Added this page to your Home Screen before? Delete that icon and add the portal instead.</small>
-</div>
-<button id="inst" type="button" hidden>⬇ Install markAhan+</button>
-<div id="ihint" hidden><button type="button">OK</button>Chrome is not ready to install yet. Tap Chrome's <b>⋮</b> menu (top right), then <b>Install app</b> or <b>Add to Home screen</b>.</div>
-<iframe id="app" title="markAhan+ NCSHS Grades Portal" allow="fullscreen; camera; microphone; clipboard-read; clipboard-write; screen-wake-lock; geolocation" allowfullscreen></iframe>
-<script>
-(function () {
-  'use strict';
-  var PORTAL = 'https://script.google.com/a/macros/deped.gov.ph/s/AKfycbwIy-wddoeQ2RDGOzs8pIxtf63ee-jTnVor3mvGuOFNqpHoY5pix8KqELcOeBXBNpmK/exec';
-  var APP = PORTAL + '?app=1';          /* tells the portal it runs inside the app (no "install" offers there) */
-  var touch = (window.matchMedia && matchMedia('(pointer:coarse)').matches) || navigator.maxTouchPoints > 0;
-  var iOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.userAgent));
-  var installed = navigator.standalone === true || (window.matchMedia && (matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches));
-
-  /* a computer goes straight to the normal portal */
-  var off = document.getElementById('off');
-  if (!touch) { if (navigator.onLine) location.replace(PORTAL); else { off.hidden = false; addEventListener('online', function () { location.replace(PORTAL); }); } return; }
-
-  /* iPhone / iPad: Safari blocks the DepEd Google sign-in inside a frame, so the app opens the portal as the whole page.
-     In Safari (not installed yet) show how to add the icon first, so Add to Home Screen keeps the markAhan+ icon. */
-  if (iOS) {
-    /* the Home Screen icon must be made from the portal page itself: a jump from this page to
-       script.google.com makes iOS show its ✕ / address bar, which no page can hide */
-    document.getElementById('ld').hidden = true;
-    document.getElementById('ios').hidden = false;
-    document.getElementById('iosgo').href = PORTAL;
-    return;
-  }
-
-  /* Android: the portal full screen inside the app */
-  var f = document.getElementById('app'), ld = document.getElementById('ld');
-  document.getElementById('open').href = PORTAL;
-  f.addEventListener('load', function () { setTimeout(function () { ld.classList.add('off'); }, 400); });
-  setTimeout(function () { document.getElementById('slow').hidden = false; }, 12000);
-  /* no internet: say so (and offer the offline apps) instead of a broken page; reload when back online */
-  function goOnline() { off.hidden = true; ld.classList.remove('off'); f.src = APP + (APP.indexOf('?') < 0 ? '?' : '&') + 't=' + Date.now(); }
-  addEventListener('offline', function () { off.hidden = false; });
-  addEventListener('online', goOnline);
-  if (navigator.onLine) f.src = APP; else off.hidden = false;
-  try { if (screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(function () {}); } catch (e) {}
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () {});
-
-  /* One Install button, shown from the start until the app is installed. Tapping it opens Chrome's install window. */
-  if (!installed) {
-    var ev = null, want = 0, btn = document.getElementById('inst'), hint = document.getElementById('ihint');
-    btn.hidden = false;
-    window.addEventListener('beforeinstallprompt', function (e) {
-      e.preventDefault(); ev = e;
-      var act = navigator.userActivation;   /* tapped just before Chrome was ready: open it now */
-      if (want && Date.now() - want < 4500 && (!act || act.isActive)) go();
-    });
-    function go() {
-      if (!ev) return false;
-      var e = ev; ev = null; want = 0; hint.hidden = true;
-      e.prompt(); e.userChoice.then(function (c) { if (c && c.outcome === 'accepted') btn.hidden = true; }).catch(function () {});
-      return true;
-    }
-    btn.onclick = function () {
-      if (go()) return;
-      want = Date.now();
-      setTimeout(function () { if (want) { want = 0; hint.hidden = false; } }, 4000);   /* Chrome not ready: show its menu path */
-    };
-    hint.querySelector('button').onclick = function () { hint.hidden = true; };
-    window.addEventListener('appinstalled', function () { btn.hidden = true; hint.hidden = true; });
-  }
-})();
-</script>
+<main id="view"></main>
+<nav id="nav" aria-label="Main"><a href="#/" data-k=""><span class="ic" aria-hidden="true">☑</span>Quizzes</a><a href="#/classes" data-k="classes"><span class="ic" aria-hidden="true">☷</span>Classes</a><a href="#/settings" data-k="settings"><span class="ic" aria-hidden="true">⚙</span>Settings</a></nav>
+<div id="upd" role="status" hidden><b id="updT">A new version of markAhan+ Snap is ready.</b><button id="updGo" type="button">Update now</button><button id="updX" type="button" class="quiet" aria-label="Later">Later</button></div>
+<div id="toast" role="status"></div><dialog id="ask"></dialog>
 </body>
 </html>
