@@ -32,11 +32,11 @@ const safeName = (s) => (s || 'quiz').replace(/[^\p{L}\p{N} _-]+/gu, '').trim().
 
 /* ---------- Screens ---------- */
 const TABS = [['key', 'Answers'], ['print', 'Print'], ['scan', 'Scan'], ['check', 'Check'], ['scores', 'Scores']];
-const head = (title, back, extra = '') => `<header class="top">${back ? `<a class="back" href="${back}" aria-label="Back">‹</a>` : ''}<h1>${title}</h1>${extra}</header>`;
+const head = (title, back, extra = '') => `<header class="top">${back ? `<a class="back" href="${back}" aria-label="Back">‹</a>` : ''}<div class="brand"><span class="bn">markAhan<b>+</b> Snap</span><h1>${title}</h1></div>${extra}<span class="net" title="Connection"></span></header>`;
 
 function home() {
   const qs = [...S.quizzes.values()].sort((a, b) => b.made - a.made);
-  view.innerHTML = head('markAhan Scan') + `<section class="pad">
+  view.innerHTML = head('Quizzes') + `<section class="pad">
     ${hasReader ? '' : `<div class="note"><b>Handwriting reader not on this device yet</b><p>Bubbles work now. To read written answers offline, download the reader once (${READER_MB} MB, use Wi-Fi).</p><button data-act="getReader">Download reader</button><progress id="dl" max="1" value="0" hidden></progress></div>`}
     ${account() ? '' : '<div class="note"><b>Log in with your markAhan+ account</b><p>Your sections and students load by themselves, and scores show in your portal account.</p><a class="btn" href="#/login">Log in with markAhan+</a></div>'}
     <div class="row between"><h2>Quizzes</h2><button data-act="newQuiz">New quiz</button></div>
@@ -179,7 +179,7 @@ function settings() {
     <h2>Handwriting reader</h2>${hasReader ? '<p>On this device. Works without internet.</p>' : `<p>Not on this device yet.</p><button data-act="getReader">Download reader (${READER_MB} MB)</button><progress id="dl" max="1" value="0" hidden></progress>`}
     <p class="hint">It reads English best and sometimes corrects a misspelled word by itself, so do not use it for spelling tests.</p>
     <h2>Backup</h2><p class="hint">Quizzes, classes and scans are kept only on this device. Save a backup often, or use one to move to another phone. The full-size paper photos are not in the backup, so save those to Google Drive or as a PDF.</p><div class="row wrap"><button class="quiet" data-act="backup">Save backup</button><label class="btn quiet">Restore backup<input type="file" id="restore" accept=".json,application/json" hidden></label></div>
-    <h2>Offline</h2><p id="off">${navigator.serviceWorker?.controller ? 'Ready to use offline.' : 'Reload once while online to finish offline setup.'}</p></section>`;
+    <h2>Offline and updates</h2><p id="off">${navigator.serviceWorker?.controller ? 'Ready to use offline.' : 'Reload once while online to finish offline setup.'}</p><p class="hint">When the phone is online, the app checks for a new version by itself and shows a bar when one is ready.</p><button class="quiet" data-act="checkUpdate">Check for updates</button></section>`;
 }
 
 function render(keep) {
@@ -192,7 +192,7 @@ function render(keep) {
 }
 
 /* ---------- Scanning ---------- */
-const PROBLEM = { noqr: 'No answer sheet found', code: 'The QR code is too blurry or too small. Take the picture closer', otherqr: 'This is not a markAhan Scan sheet', corners: 'Some black squares are hidden or cut off', geometry: 'The paper is too tilted', quiz: 'This sheet belongs to a quiz that is not on this device', old: 'This is an older sheet. Print this quiz again to scan it' };
+const PROBLEM = { noqr: 'No answer sheet found', code: 'The QR code is too blurry or too small. Take the picture closer', otherqr: 'This is not a markAhan+ Snap sheet', corners: 'Some black squares are hidden or cut off', geometry: 'The paper is too tilted', quiz: 'This sheet belongs to a quiz that is not on this device', old: 'This is an older sheet. Print this quiz again to scan it' };
 function scaleTo(src, most) { const k = Math.min(1, most / Math.max(src.width, src.height)), c = document.createElement('canvas'); c.width = Math.round(src.width * k); c.height = Math.round(src.height * k); const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(src, 0, 0, c.width, c.height); return c; }
 async function storeSheet(img, classId, replace, live) { // live: the camera picture the scanner is holding
   const f = live ? { ...live, map: true } : locate(img, allForms()); if (!f.map) return { error: PROBLEM[f.error] };
@@ -391,6 +391,7 @@ const acts = {
   async logIn(b) { const c = $('#linkCode').value.replace(/[^a-z0-9]/gi, ''); if (c.length !== 8) return toast('Type the 8-character code from the portal.', true); b.disabled = true; try { await useCode(c); } finally { b.disabled = false; } },
   async logOut() { if (!await ask('Log out of markAhan+?', 'Classes, quizzes and scans stay on this phone.', 'Log out')) return; await logOut(); render(true); },
   async syncNow(b) { if (!navigator.onLine) return toast('Connect to the internet first.', true); b.disabled = true; await updateClasses(true); b.disabled = false; },
+  checkUpdate(b) { checkUpdate(b); },
   driveIn() { if (driveOn()) return runDrive(); if (!navigator.onLine) return toast('Connect to the internet first.', true); signIn(location.hash || '#/'); },
   driveOut() { driveOff(); render(true); },
   async loadClasses(b) { const code = $('#pCode').value.trim(), pin = $('#pPin').value.trim(); if (code.replace(/[^a-z0-9]/gi, '').length !== 8 || !/^\d{4}$/.test(pin)) return toast('Enter the 8-character app code and the 4-digit PIN.', true); b.disabled = true; b.textContent = 'Loading'; try { toast(await loadClasses(code, pin)); render(true); } finally { b.disabled = false; b.textContent = 'Load classes'; } },
@@ -439,5 +440,30 @@ document.addEventListener('change', async (e) => {
 addEventListener('popstate', () => { if (cam && !history.state?.cam) stopCamera(); }); addEventListener('hashchange', () => { const l = takeLink(); render(); if (l) useCode(l).catch((e) => toast(e.message, true)); }); addEventListener('online', () => { runDrive(); updateClasses(); }); addEventListener('offline', showDrive); document.addEventListener('visibilitychange', () => { if (document.hidden) stopCamera(); });
 
 const signed = finishSignIn(); await openStore(); hasReader = await readerReady().catch(() => false); const link = takeLink(); render(); runQueue(); runDrive(); setInterval(sendNow, 8000); if (link) useCode(link).catch((e) => toast(e.message, true)); else updateClasses(); if (signed) toast(signed.error || 'Google Drive is connected.', !!signed.error);
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+/* ---------- Online pill and app updates ---------- */
+const netState = () => document.body.classList.toggle('online', navigator.onLine); netState(); addEventListener('online', netState); addEventListener('offline', netState);
+let swReg = null, hadSW = !!navigator.serviceWorker?.controller, updShown = false;
+function showUpdate(ready) {
+  const u = $('#upd'); if (!u) return; u.hidden = false; u.classList.toggle('ready', ready);
+  $('#updT').textContent = ready ? 'A new version of markAhan+ Snap is ready.' : 'Downloading a new version of markAhan+ Snap…'; $('#updGo').hidden = !ready;
+}
+async function checkUpdate(b) {
+  if (!swReg) return b && toast('Updates work after the app is set up for offline use. Reload once while online.', true);
+  if (!navigator.onLine) return b && toast('Connect to the internet first.', true);
+  if (b) b.disabled = true;
+  try { await swReg.update(); if (b) toast(swReg.installing || swReg.waiting || updShown ? 'A new version is coming. Tap Update now when the bar shows.' : 'You have the latest version.'); }
+  catch { if (b) toast('Could not check for updates right now.', true); }
+  if (b) b.disabled = false;
+}
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js').then((r) => {
+    swReg = r;
+    r.addEventListener('updatefound', () => { if (hadSW) showUpdate(false); });
+    checkUpdate(); addEventListener('online', () => checkUpdate()); setInterval(() => checkUpdate(), 30 * 60000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUpdate(); });
+  }).catch(() => {});
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadSW) { updShown = true; showUpdate(true); } hadSW = true; });
+}
+$('#updGo')?.addEventListener('click', () => { if (cam) stopCamera(); location.reload(); });
+$('#updX')?.addEventListener('click', () => { $('#upd').hidden = true; });
 export { storeSheet, runDrive, S };
